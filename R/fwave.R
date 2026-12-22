@@ -8,116 +8,72 @@
 #'
 #' # Cancellation
 #'
-#' The default `cancel_method = "spatiotemporal"` implements the *spatial* half
-#' of Stridh and Sornmo (2001). A single set of QRS positions is shared by every
-#' lead, and a template beat is formed for each lead by taking the *median*
-#' across beats. Each individual beat, in each lead, is then fitted by least
-#' squares to a linear combination of the templates of that lead and its
-#' *adjacent* leads plus an intercept, and the fit is subtracted. Adjacency runs
-#' along the two chains the leads sit on -- the frontal leads in Cabrera order
-#' (aVL, I, -aVR, II, aVF, III) and the precordials V1 to V6 -- so a lead is
-#' fitted against at most three templates. A lead that is not a surface lead
-#' takes its neighbours in the order it was given.
+#' `cancel_method = "spatiotemporal"` implements the spatial half of Stridh and
+#' Sornmo (2001). A single set of QRS positions is shared by every lead, and a
+#' template beat is formed per lead as the median across beats. Each beat is
+#' then fitted by least squares to the templates of its own lead and its
+#' adjacent leads plus an intercept, and the fit is subtracted. Adjacency runs
+#' along the frontal leads in Cabrera order and along V1 to V6, so a lead is
+#' fitted against at most three templates.
 #'
-#' Adjacent, and not all twelve, is the published model, and the difference is
-#' not academic. A single-lead template cannot absorb the beat-to-beat rotation
-#' of the heart's electrical axis caused by respiration and by varying
-#' ventricular filling, which is the dominant reason a template fails to fit its
-#' own beat; what it leaves behind is periodic at the heart rate and lands on
-#' heart-rate harmonics, inside the band this function reads. Two neighbouring
-#' templates are enough freedom to follow that rotation. Twelve are enough to
-#' follow the atrial signal lying in the beat window as well, and to subtract
-#' it. Measured on the bundled `muse-sinus` record with a fibrillatory wave of
-#' known amplitude added at 5.3, 6.4 and 7.7 Hz (heart rate 90, beat windows
-#' covering 95% of the record), the share of that wave surviving inside the
-#' beat windows was:
+#' Fitting against every lead instead gives the model enough freedom to follow
+#' the atrial signal lying in the beat window and subtract it with the QRST;
+#' adjacent leads are enough to follow the beat-to-beat rotation of the
+#' electrical axis, which is what a single template cannot do.
 #'
-#' | Templates fitted | Surviving | Residual at the QRS |
-#' |---|---|---|
-#' | all twelve | 43-62% | 0.066-0.075 |
-#' | own and adjacent | 82-88% | 0.074-0.084 |
-#' | own only (`"average_beat"`) | 91% | 0.079-0.086 |
+#' The per-beat time shift and scaling of the published method are not
+#' implemented, nor is its subtraction of the f wave before the templates are
+#' averaged; the median across beats stands in for the latter.
+#' `cancel_method = "average_beat"` is the single-lead Slocum predecessor, kept
+#' as a comparison baseline.
 #'
-#' At fibrillation rates the beat windows cover the whole record, so the
-#' all-lead fit -- which earlier versions used -- was discarding about half the
-#' atrial signal for a tenth less residual. `f_amplitude` was never affected,
-#' being measured in the TQ segments; `dominant_rate`, `organization_index` and
-#' `sample_entropy` were.
-#'
-#' Two parts of the published method are not implemented. It estimates a
-#' per-beat time shift and time scaling of the template as well, which is what
-#' the *temporal* in its name refers to; the absence shows up as a larger
-#' `cancellation_residual` on records whose QRS width varies beat to beat. And
-#' it estimates the f-wave around each beat and subtracts it before the
-#' templates are averaged, so that less of it is built into them; here the
-#' median across beats is relied on for that. Use [f_wave_diagnostics] to check
-#' what the cancellation left behind.
-#'
-#' ## What cancellation cannot separate
+#' # Flutter with fixed conduction
 #'
 #' A template built by stacking beats keeps whatever repeats at a fixed phase to
-#' the QRS. That is the ventricular complex, and it is also atrial activity in a
-#' rhythm whose AV conduction ratio is fixed -- typical atrial flutter. The
-#' method has no way to tell the two apart, so the flutter wave joins the
-#' template and is subtracted with the QRST.
+#' the QRS. That is the ventricular complex, and in a rhythm whose AV conduction
+#' ratio is fixed - typical atrial flutter - it is also the atrial wave. The
+#' method cannot tell them apart, so the flutter wave joins the template and is
+#' subtracted with the QRST.
 #'
-#' The size of the effect is not marginal. On a synthetic 12-lead record
-#' carrying a 5 Hz (300/min) flutter wave, the fraction of that wave surviving
-#' cancellation (median over leads) and the organisation index lead V1 then
-#' reports are:
+#' On a synthetic record carrying a 5 Hz flutter wave, the share surviving
+#' cancellation and the organisation index V1 then reports:
 #'
-#' | Ventricular response | Atrial cycles per RR | Surviving | Organisation index |
-#' |---|---|---|---|
-#' | 2:1, fixed | 2.00 | 8% | 0.18 |
-#' | 3:1, fixed | 3.00 | 23% | 0.23 |
-#' | 4:1, fixed | 4.00 | 24% | 0.21 |
-#' | fixed, non-integer ratio | 2.50 | 88% | 0.96 |
-#' | irregular (AF-like) | -- | 76% | 0.80 |
+#' | Ventricular response | Surviving | Organisation index |
+#' |---|---|---|
+#' | 2:1, fixed | 8% | 0.18 |
+#' | 3:1, fixed | 23% | 0.23 |
+#' | 4:1, fixed | 24% | 0.21 |
+#' | fixed, non-integer ratio | 88% | 0.96 |
+#' | irregular (AF-like) | 76% | 0.80 |
 #'
-#' The uncancelled signal scores 0.94. So a flutter record conducting at a fixed
-#' ratio comes back with an organisation index in the range fibrillation
-#' occupies, and a dominant rate describing whatever survived rather than the
-#' flutter. **A cohort compared on `organization_index` will not separate flutter
-#' from fibrillation, and the failure looks like a null result rather than an
-#' artefact.**
-#'
-#' Nothing in the fit reports this. The template models the beat *better* for
-#' having absorbed the atrial wave, so `cancellation_residual` is small and
-#' reassuring. What does report it is the ventricular response being regular:
-#' `record$rr_regular` is `TRUE` when RR CV is below 0.05, and a warning is
-#' raised. It is deliberately not silenced by `rhythm = "flutter"`, since that is
-#' the case it exists for.
-#'
-#' There is no cancellation method here that avoids this -- `"average_beat"`
-#' shares the assumption. Where flutter is the question, read the atrial wave
-#' from a segment between QRS complexes rather than from a cancelled signal.
+#' So a flutter record conducting at a fixed ratio returns an organisation index
+#' in the range fibrillation occupies, and a dominant rate describing whatever
+#' survived. Nothing in the fit reports it - the template models the beat better
+#' for having absorbed the atrial wave, so `cancellation_residual` is small.
+#' What reports it is `record$rr_regular`, `TRUE` when RR CV is below 0.05, and
+#' a warning is raised. Labelling a record `rhythm = "flutter"` does not silence
+#' it, since that is the case it exists for. `"average_beat"` shares the
+#' assumption, so no cancel method here avoids this; where flutter is the
+#' question, read the atrial wave from a segment between QRS complexes instead.
 #'
 #' # Interpretation
 #'
-#' Every spectral feature is returned alongside `on_harmonic`. A contaminated
-#' dominant frequency is not noisy, it is precise and wrong, and it is highly
-#' reproducible because heart rate is highly reproducible within a patient.
-#' `dominant_rate` must not be used without conditioning on `on_harmonic`.
-#'
-#' Ten seconds is a short record for this measurement. Even with correct
-#' cancellation a material fraction of atrial fibrillation records will carry a
-#' contaminated rate.
-#'
 #' The output is meaningful only in atrial fibrillation or flutter. In sinus
 #' rhythm there is no fibrillatory wave to find, so the estimator returns
-#' whatever is largest in the band. When `rhythm` is not supplied, irregularity
-#' is inferred from the RR series and a warning is issued if the record does not
-#' look like atrial fibrillation.
+#' whatever is largest in the band; `record$af_like` says whether the RR series
+#' looked fibrillatory.
+#'
+#' Every spectral feature is returned alongside `on_harmonic`, which flags a
+#' dominant frequency sitting on a heart-rate harmonic. Ten seconds is a short
+#' record for this measurement. See [f_wave_diagnostics].
 #'
 #' @param object An object of class `EGM` or of subclass [ECG]. An `EGM` from an
 #'   electrophysiology study is reduced to its surface leads first (see
-#'   [as_ECG()]); a record with no surface leads is an error, since a
-#'   fibrillatory wave cannot be read from an intracardiac channel.
+#'   [as_ECG()]); a record with no surface leads is an error.
 #'
-#' @param lead Optional. A character vector of leads to analyse. If `NULL`
-#'   (default), all available surface leads are processed. Cancellation always
-#'   uses every available surface lead regardless of this argument, since the
-#'   spatiotemporal fit draws on all of them.
+#' @param lead Optional character vector of leads to report features for.
+#'   Defaults to every available surface lead. Cancellation always uses all of
+#'   them regardless, since the spatiotemporal fit draws on all of them.
 #'
 #' @param qrs_loc Optional integer vector of QRS sample positions, at the
 #'   record's own sampling frequency. If `NULL` (default), positions are taken
@@ -126,22 +82,14 @@
 #'
 #' @param channel The lead whose beat annotations give the QRS positions, given
 #'   as a channel number or name. Required when the annotations span more than
-#'   one channel: pooled across twelve leads they report twelve times as many
-#'   beats as the record holds, and every rhythm measure derived from them
-#'   follows. See the channels section.
+#'   one channel. Supplying `qrs_loc` does not make it unnecessary, since the TQ
+#'   segments are still read from annotations.
 #'
-#'   Supplying `qrs_loc` does not make this unnecessary. The beat positions come
-#'   from `qrs_loc` then, but the TQ segments are still read from annotations,
-#'   and pooled across leads they overlap and cover the record several times
-#'   over. A record whose annotations span more than one channel is an error
-#'   either way.
-#'
-#' @param cancel_method Ventricular cancellation method. Either
-#'   `"spatiotemporal"` (default) or `"average_beat"`, the single-lead Slocum
-#'   predecessor kept as the comparison baseline.
+#' @param cancel_method Ventricular cancellation method, either
+#'   `"spatiotemporal"` (default) or `"average_beat"`.
 #'
 #' @param min_beats,aberrancy_threshold Passed to
-#'   [cancel_ventricular_signal()]. See there for what each is guarding.
+#'   [cancel_ventricular_signal()].
 #'
 #' @param f_characteristics Character vector of features to compute. Any of
 #'   `"amplitude"`, `"dominant_frequency"`, `"organization"`, `"sample_entropy"`,
@@ -150,159 +98,88 @@
 #' @param amplitude_window Where amplitude is measured. `"tq"` (default)
 #'   restricts measurement to the TQ segments, where the ventricles are
 #'   electrically silent. `"all"` uses the whole record, which confounds
-#'   fibrillatory amplitude with cancellation error, since whatever cancellation
-#'   fails to remove is concentrated at the QRS.
+#'   fibrillatory amplitude with cancellation error.
 #'
 #' @param normalize Amplitude normalisation. `"none"` (default) leaves
-#'   `f_amplitude` as `f_amplitude_rms`, in raw signal units. `"qrs"` points it
-#'   at `f_ratio` instead, which divides the root-mean-square amplitude by the
-#'   QRS excursion in the same lead. The intent is to cancel the thoracic
-#'   transfer function to first order -- the ventricular signal crosses the same
-#'   tissue, so it carries the same attenuation -- and so make amplitudes
-#'   comparable *between* patients of different body habitus. Every amplitude
-#'   column is always returned, and this argument only sets which one
+#'   `f_amplitude` as `f_amplitude_rms`, in raw signal units; `"qrs"` points it
+#'   at `f_ratio`, the RMS amplitude over the QRS excursion in the same lead.
+#'   Dividing by the QRS cancels the thoracic transfer function to first order
+#'   and so makes amplitudes comparable between patients of different habitus.
+#'   Every amplitude column is returned either way; this only sets which one
 #'   `f_amplitude` refers to.
 #'
-#'   `f_ratio` is the package's form of the *normalised f-wave amplitude* of the
-#'   Alcaraz-Rieta group, who express the root-mean-square f-wave amplitude as a
-#'   percentage of the R-peak magnitude to remove recording gain, skin
-#'   conductivity and electrode impedance (Escribano et al. 2024). It differs in
-#'   the denominator -- the peak-to-peak QRS excursion within 60 ms of the R
-#'   peak on the unfiltered lead, which does not depend on the polarity of the
-#'   QRS -- and in being a fraction rather than a percentage, so the two are
-#'   proportional and not equal. Earlier versions divided the peak-to-peak
-#'   amplitude instead, which put the length confound below into the one
-#'   measure meant for comparison between patients.
-#'
-#'   RMS is the default because peak-to-peak is a maximum over the segment and
-#'   so grows with the segment's length: on white noise its expectation rises
-#'   58% between a 20-sample and a 400-sample window. TQ segments are as long as
-#'   the RR interval lets them be, which is irregular within an AF record by
-#'   definition and shorter at higher rates between patients, so
-#'   `f_amplitude_p2p` carries a heart-rate confound that `f_amplitude_rms` and
-#'   `f_ratio` do not. Peak-to-peak is nonetheless the measure the coarse-
-#'   versus-fine literature uses: Li et al. tied a coarse f-wave -- 1 mm or
-#'   more in V1 -- to left atrial appendage dysfunction and thrombus.
+#'   RMS rather than peak-to-peak, because peak-to-peak is a maximum over its
+#'   segment and TQ segment length is set by the RR interval, so
+#'   `f_amplitude_p2p` carries a heart-rate confound. Peak-to-peak is
+#'   nonetheless the measure the coarse-versus-fine literature uses (Li et al.
+#'   1995).
 #'
 #' @param band Numeric length-2 vector giving the frequency band searched for the
-#'   dominant fibrillatory frequency, in Hz. Default `c(4, 10)`. Sustained atrial
-#'   fibrillation is usually quoted at 4-10 Hz. Typical atrial flutter is
-#'   4-5.5 Hz, and slow or drug-modified flutter falls below 4 Hz, so widen this
-#'   when flutter is expected. Alcaraz and Rieta take the largest peak in
-#'   3-9 Hz as the main atrial frequency.
+#'   dominant fibrillatory frequency, in Hz. Default `c(4, 10)`. Widen it when
+#'   flutter is expected, which runs slower.
 #'
 #' @param entropy_rate Sampling rate in Hz to which the atrial signal is
-#'   decimated before entropy is computed, or `NULL` to compute at the record's
-#'   own rate. Default 256.
-#'
-#'   Entropy is O(n^2), so this is the argument that decides how long a batch
-#'   takes. It is not free to lower it: Alcaraz et al. (2010) tuned sample
-#'   entropy for this exact task and found classification degraded below 256 Hz,
-#'   which is why that is the default rather than a rate chosen from the
-#'   fibrillatory bandwidth. A lower value returns a number that is cheaper and
-#'   outside the range the parameter set was validated on.
+#'   decimated before entropy is computed, or `NULL` for the record's own rate.
+#'   Default 256, the rate Alcaraz et al. (2010) tuned for this task; below it
+#'   classification degrades. Entropy is O(n^2), so this argument decides how
+#'   long a batch takes.
 #'
 #' @param entropy_input What the entropy is computed on. `"broadband"`
 #'   (default) uses the cancelled signal in its 0.5-30 Hz passband.
-#'   `"main_atrial_wave"` first band-pass filters it to `entropy_bandwidth` Hz
-#'   centred on the dominant frequency, which is the *main atrial wave* that
-#'   Alcaraz and Rieta compute sample entropy on, and on which the `m`, `r` and
-#'   256 Hz defaults were tuned (Alcaraz and Rieta 2009; Alcaraz et al. 2010);
-#'   see `entropy_bandwidth` and `entropy_tolerance` for their exact settings.
-#'   The two are not on one scale: on `muse-af` lead V1 the broadband value is
-#'   0.16 and the main-atrial-wave value 0.12. The broadband default is kept
-#'   because the narrow band inherits whatever is wrong with the dominant
-#'   frequency -- a peak sitting on a heart-rate harmonic filters out the atrial
-#'   signal and keeps the residual -- so read the main-atrial-wave entropy only
-#'   with `on_harmonic` beside it.
+#'   `"main_atrial_wave"` first narrows it to `entropy_bandwidth` Hz around the
+#'   dominant frequency, which is what Alcaraz and Rieta tuned their parameters
+#'   on. The two are not on one scale. Broadband is the default because the
+#'   narrow band inherits whatever is wrong with the dominant frequency.
 #'
 #' @param entropy_bandwidth Width in Hz of the band kept around the dominant
 #'   frequency for `entropy_input = "main_atrial_wave"`. Default 3, the value
-#'   Alcaraz and Rieta (2009, section 3.3) selected: the band has to be
-#'   narrower than 6 Hz so that the first harmonic is excluded, and of the
-#'   bandwidths and filter orders they tried, 3 Hz with a 768-coefficient
-#'   linear-phase FIR at 1 kHz classified terminating from non-terminating
-#'   episodes best. The filter here is a third-order Butterworth band-pass run
-#'   forwards and backwards, zero-phase as theirs was linear-phase, and at
-#'   least as selective: for a 6 Hz dominant frequency it is about 27 dB down
-#'   1.5 Hz outside the band and about 57 dB down at the first harmonic.
+#'   Alcaraz and Rieta (2009) selected; it must stay under 6 Hz so the first
+#'   harmonic is excluded.
 #'
 #' @param entropy_tolerance The sample entropy tolerance `r`, as a multiple of
 #'   the standard deviation of the signal the entropy is taken of. Default 0.2.
-#'   Alcaraz and Rieta (2009) tested 0.1, 0.15, 0.2 and 0.25 with `m` of 1 and
-#'   2 on the main atrial wave, found the outcomes very similar, and selected
-#'   `m = 2` with 0.25; pass `entropy_tolerance = 0.25` with
-#'   `entropy_input = "main_atrial_wave"` to match them exactly.
+#'   Pass 0.25 with `entropy_input = "main_atrial_wave"` for Alcaraz and Rieta's
+#'   exact parameter set.
 #'
 #' @param spectrum Where the dominant frequency is read from. `"V1"` (default)
-#'   takes it from the cancelled lead V1 and shares it with every lead, which is
-#'   how the atrial fibrillatory rate is reported: V1 lies nearest the right
-#'   atrium and carries the largest f-waves relative to the ventricular signal,
-#'   so it is the lead the surface-ECG literature analyses (Bollmann et al.
-#'   2006; An et al. 2024; Escribano et al. 2024). A record without V1 is an
-#'   error when something needs the frequency -- pass `"pooled"` or `"lead"`.
-#'
-#'   `"pooled"` takes it from a spectrum averaged across the analysed leads,
-#'   each normalised to unit power in 2.5-15 Hz first so that one
-#'   high-amplitude lead does not dictate the peak. This is not a published
-#'   procedure, and it weights a lead carrying no atrial signal the same as V1.
-#'   It also buys less than the lead count suggests: four of the twelve leads
-#'   are exact linear combinations of I and II, so at most eight can be
-#'   independent, and the atrial signal is close to a single dipole, so fewer
-#'   are. On the bundled `muse-af` record the correlation matrix of the twelve
-#'   cancelled leads has a participation ratio of 1.7, making the variance
-#'   reduction about 1.3-fold rather than the 3.5-fold twelve independent leads
-#'   would give.
-#'
-#'   `"lead"` estimates it in each lead separately, so `dominant_rate` differs
-#'   from row to row; on `muse-af` it spans 313 to 465 per minute across the
-#'   twelve. Whichever is chosen, `organization_index` and the main atrial wave
-#'   are computed at the same frequency as `dominant_rate` reports.
+#'   takes it from the cancelled lead V1 and shares it with every lead, V1 being
+#'   the lead the surface-ECG literature analyses; a record without V1 is an
+#'   error when something needs the frequency. `"pooled"` averages a spectrum
+#'   across the analysed leads, each normalised to unit power first. `"lead"`
+#'   estimates it separately in each lead, so `dominant_rate` differs from row
+#'   to row. `organization_index` and the main atrial wave are always computed
+#'   at the frequency `dominant_rate` reports.
 #'
 #' @param rhythm Optional character string naming the rhythm, e.g. `"af"`,
-#'   `"flutter"`, `"sinus"`. Used only to decide whether to warn. If `NULL`
-#'   (default), rhythm is inferred from RR irregularity.
+#'   `"flutter"`, `"sinus"`. Recorded on the result; it does not change what is
+#'   computed.
 #'
 #' @param tol Numeric tolerance for the harmonic test. A peak is flagged
-#'   `on_harmonic` when its harmonic index falls within `tol` of an integer.
-#'   Default 0.15.
-#'
-#'   This is a sensitive screen and not a specific test, and the difference is
-#'   large enough to plan around. The harmonic index of an uncontaminated peak
-#'   is a ratio of two unrelated numbers, so with integers spaced one apart a
-#'   tolerance of 0.15 lands on one 30% of the time by arithmetic alone --
-#'   simulated at 0.301 for a dominant frequency uniform on 4-10 Hz and a heart
-#'   rate uniform on 60-160 bpm, and flat across rate. Excluding every flagged
-#'   record therefore discards roughly a third of the good ones too. Read it
-#'   with `cancellation_residual`, which says whether there was residual for the
-#'   peak to have come from.
+#'   `on_harmonic` when `harmonic_overlap` falls within `tol` of an integer.
+#'   Default 0.15. This is a sensitive screen and not a specific test; see
+#'   [f_wave_diagnostics].
 #'
 #' @param keep_signal Logical. If `TRUE`, the cancelled atrial signals are
 #'   returned alongside the features. Default `FALSE`, since retaining them
 #'   across a large batch is expensive.
 #'
 #' @param verbose Logical. If `TRUE` (default), report which leads are analysed.
-#'   This controls the progress message only. The rhythm warnings are raised
-#'   either way: batch processing is where `verbose = FALSE` gets set, and it is
-#'   also where an unnoticed flutter record does the most damage.
+#'   This controls the progress message only; the flutter warning is raised
+#'   either way.
 #'
 #' @inheritSection channels Guiding channel
 #'
-#' @return An object of class `f_wave_analysis`, a list with:
+#' @return A `list` with:
 #'
-#'   \describe{
-#'     \item{`features`}{A `data.table` with one row per lead, holding
-#'       `f_amplitude_p2p`, `f_amplitude_rms`, `qrs_amplitude`, `f_ratio`,
-#'       `dominant_rate`, `organization_index`, `sample_entropy`, and the
-#'       per-lead diagnostics `harmonic_overlap`, `on_harmonic`,
-#'       `cancellation_residual`, and `tq_fraction`.}
-#'     \item{`record`}{A one-row `data.table` of record-level values, including
-#'       `n_beats_cancelled`, `n_beats_skipped`, `n_beats_aberrant`,
-#'       `heart_rate`, `rr_cv`, `af_like`, and
-#'       `rr_regular` - the flag that the cancellation may have taken the atrial
-#'       signal with it, described in the cancellation section.}
-#'     \item{`signal`}{The cancelled atrial signals, when `keep_signal = TRUE`.}
-#'   }
+#'   - `features` - a `data.table` with one row per lead, holding
+#'     `f_amplitude_p2p`, `f_amplitude_rms`, `qrs_amplitude`, `f_ratio`,
+#'     `dominant_rate`, `organization_index`, `sample_entropy`, and the per-lead
+#'     diagnostics `harmonic_overlap`, `on_harmonic`, `cancellation_residual`,
+#'     and `tq_fraction`.
+#'   - `record` - a one-row `data.table` of record-level values, including
+#'     `n_beats_cancelled`, `n_beats_skipped`, `n_beats_aberrant`, `heart_rate`,
+#'     `rr_cv`, `af_like`, and `rr_regular`.
+#'   - `signal` - the cancelled atrial signals, when `keep_signal = TRUE`.
 #'
 #' @references
 #'
@@ -396,9 +273,7 @@ extract_f_waves <- function(
   keep_signal = FALSE,
   verbose = TRUE
 ) {
-  # Surface leads only, and at least one of them. Cancellation and every feature
-  # below assume a body-surface potential; on an intracardiac channel they return
-  # a number rather than an error, which is the failure worth preventing.
+  # Every feature below assumes a body-surface potential.
   object <- require_ECG(object, what = "Fibrillatory wave extraction")
 
   channel <- valid_channel(channel)
@@ -459,14 +334,12 @@ extract_f_waves <- function(
     )
   }
 
-  # Leads that carry the cancellation. The spatiotemporal fit draws on every
-  # surface lead available, which is separate from the leads the caller wants
-  # features for.
+  # The fit draws on every surface lead, separately from the leads the caller
+  # wants features for.
   cancel_leads <- names(object$signal)[-1]
 
   if (!is.null(lead)) {
-    # Requested leads are resolved canonically, so "aVR" and "AVR" both name the
-    # column that `require_ECG()` produced.
+    # Canonical resolution, so "aVR" and "AVR" name the same column.
     requested <- surface_leads(lead)
     unusable <- setdiff(lead, unname(requested))
     if (length(unusable) > 0) {
@@ -501,22 +374,13 @@ extract_f_waves <- function(
     )
   }
 
-  # Bandpass at the record's own rate. The analysis band is at or below 15 Hz,
-  # so upsampling adds no information while quadrupling the cost of entropy.
+  # At the record's own rate; the analysis band is at or below 15 Hz.
   raw <- lapply(cancel_leads, function(l) as.numeric(object$signal[[l]]))
   names(raw) <- cancel_leads
   filtered <- lapply(raw, filter_bandpass, frequency = frequency)
 
-  # One annotation table for the whole analysis, resolved to a single lead
-  # before anything reads it. Beat positions and TQ segments both come from
-  # annotations and both have to come from the *same* lead: a per-lead annotator
-  # writes a complete set of fiducials for each of them, so a pooled table holds
-  # twelve records' worth of beats and twelve overlapping copies of every TQ
-  # segment. That used to be guarded here and not in `tq_segments()`.
-  #
-  # Only where something will actually read it, though: with `qrs_loc` given and
-  # amplitude measured over the whole record, nothing consults the annotations
-  # and demanding a `channel` for them would be a guard on nothing.
+  # One annotation table, resolved to a single lead: beat positions and TQ
+  # segments have to come from the same one. Resolved only where read.
   needs_annotation <- is.null(qrs_loc) ||
     (amplitude_window == "tq" && "amplitude" %in% f_characteristics)
   ann <- if (needs_annotation) resolve_fwave_annotation(object, channel) else NULL
@@ -530,22 +394,9 @@ extract_f_waves <- function(
 
   rhythm_info <- rhythm_summary(qrs_loc, frequency, rhythm)
 
-  # Two ways a record defeats these features, and they need saying apart. An
-  # organised rhythm has no fibrillatory activity to measure. A *regular* one
-  # additionally defeats the cancellation, which is the trap: the fit looks good,
-  # `cancellation_residual` is small, and the numbers are wrong anyway.
-  # Deliberately not gated on `verbose`, which reports progress. A batch run
-  # sets `verbose = FALSE`, and a batch run is exactly where an unnoticed
-  # flutter record does the most damage.
-  if (!isTRUE(rhythm_info$af_like)) {
-    warning(
-      "This record does not look like atrial fibrillation (RR CV = ",
-      signif(rhythm_info$rr_cv, 2),
-      "). Fibrillatory features are only meaningful in AF or flutter; ",
-      "in sinus rhythm the estimator returns whatever is largest in the band.",
-      call. = FALSE
-    )
-  }
+  # Not gated on `verbose`, which reports progress: a batch run sets
+  # `verbose = FALSE`, and is where an unnoticed flutter record does the most
+  # damage.
   if (isTRUE(rhythm_info$rr_regular)) {
     warning(
       "The ventricular response is regular (RR CV = ",
@@ -571,12 +422,8 @@ extract_f_waves <- function(
   atrial <- cancelled$atrial
   qrs_loc <- cancelled$qrs_loc
 
-  # One dominant frequency for the record -- read from V1 as the literature
-  # does, or pooled across the analysed leads -- shared by every lead's rate,
-  # organisation index and main atrial wave. `spectrum = "lead"` leaves each
-  # lead to estimate its own inside `analyze_atrial_signal()`. Only demanded
-  # where something will read it, so a record without V1 can still have its
-  # amplitude measured.
+  # One dominant frequency shared by every lead's rate, organisation index and
+  # main atrial wave. `spectrum = "lead"` leaves each lead to estimate its own.
   record_df <- NULL
   if (
     spectrum != "lead" &&
@@ -630,13 +477,11 @@ extract_f_waves <- function(
     rhythm = rhythm_info$rhythm
   )
 
-  out <- list(
+  list(
     features = feature_table,
     record = record_table,
     signal = if (keep_signal) atrial[report_leads] else NULL
   )
-  class(out) <- c("f_wave_analysis", "list")
-  out
 }
 
 #' Whether anything asked for will read a dominant frequency
@@ -694,58 +539,6 @@ record_dominant_frequency <- function(
   )$dominant_frequency
 }
 
-#' @export
-print.f_wave_analysis <- function(x, ...) {
-  cat("<f_wave_analysis>\n")
-  if (nrow(x$record) == 0) {
-    cat("  no leads analysed\n")
-    return(invisible(x))
-  }
-  cat(
-    "  ",
-    x$record$n_leads,
-    " leads, ",
-    x$record$n_beats,
-    " beats, ",
-    x$record$frequency,
-    " Hz, ",
-    x$record$cancel_method,
-    " cancellation\n",
-    sep = ""
-  )
-  cat(
-    "  heart rate ",
-    round(x$record$heart_rate),
-    " bpm, RR CV ",
-    signif(x$record$rr_cv, 2),
-    if (isTRUE(x$record$af_like)) " (AF-like)" else " (NOT AF-like)",
-    "\n",
-    sep = ""
-  )
-  if (isTRUE(x$record$rr_regular)) {
-    cat(
-      "  regular ventricular response -- cancellation may have removed atrial",
-      " activity locked to the QRS\n",
-      sep = ""
-    )
-  }
-  if (!is.null(x$features$on_harmonic)) {
-    n_contaminated <- sum(x$features$on_harmonic, na.rm = TRUE)
-    cat(
-      "  ",
-      n_contaminated,
-      "/",
-      nrow(x$features),
-      " leads flagged on_harmonic",
-      if (n_contaminated > 0) " -- dominant_rate is unreliable there" else "",
-      "\n",
-      sep = ""
-    )
-  }
-  print(x$features)
-  invisible(x)
-}
-
 #' Apply bandpass filter (0.5-30 Hz by default)
 #'
 #' @param signal Numeric vector
@@ -756,8 +549,7 @@ print.f_wave_analysis <- function(x, ...) {
 filter_bandpass <- function(signal, frequency, low = 0.5, high = 30) {
   nyquist_freq <- frequency / 2
 
-  # A record sampled slowly enough that the nominal passband reaches Nyquist
-  # would otherwise produce an invalid filter
+  # A passband reaching Nyquist would make an invalid filter.
   high <- min(high, nyquist_freq * 0.95)
   if (low >= high) {
     stop(
@@ -787,8 +579,7 @@ filter_bandpass <- function(signal, frequency, low = 0.5, high = 30) {
 #' @noRd
 shared_qrs_positions <- function(ann, filtered, frequency) {
   if (!is.null(ann)) {
-    # Beat labels in the WFDB convention: N, L, R, B, A, a, J, S, V, r, F, e,
-    # j, n, E, P, f, Q are all beat annotations
+    # Beat labels in the WFDB convention.
     beat_types <- c(
       "N", "L", "R", "B", "A", "a", "J", "S", "V",
       "r", "F", "e", "j", "n", "E", "P", "f", "Q"
@@ -799,8 +590,7 @@ shared_qrs_positions <- function(ann, filtered, frequency) {
     }
   }
 
-  # Composite detection signal. Each lead is scaled to unit variance first so
-  # that one high-amplitude lead does not decide where the beats are.
+  # Composite detection signal, each lead scaled to unit variance first.
   scaled <- lapply(filtered, function(x) {
     s <- stats::sd(x)
     if (!is.finite(s) || s == 0) rep(0, length(x)) else x / s
@@ -833,8 +623,7 @@ resolve_fwave_annotation <- function(object, channel = NULL) {
     what = "Fibrillatory wave extraction"
   )
   if (!is.null(channel) && "channel" %in% colnames(ann)) {
-    # Channel 0 rides along as the global channel. It is one in every table: a
-    # file that counted its signals from 0 was renumbered as it was read.
+    # Channel 0 is the global channel in every table; see `?channels`.
     ann <- ann[ann$channel %in% c(as.integer(channel), 0L), , drop = FALSE]
   }
 
@@ -874,11 +663,8 @@ resolve_annotation <- function(ann) {
     return(NULL)
   }
 
-  # Several annotators is the other per-lead convention, and it is the one the
-  # `channel` column cannot catch: a file-per-lead annotator such as LUDB's
-  # carries the lead in the file extension and leaves `chan` at 0 throughout,
-  # so every table looks global and picking one silently picks a lead. Which
-  # one changes the beat positions, the TQ boundaries and every amplitude.
+  # A file-per-lead annotator leaves `chan` at 0 in every file, so the tables
+  # are indistinguishable by channel and picking one would pick a lead.
   if (length(candidates) > 1) {
     stop(
       "This record carries ", length(candidates), " usable annotators (",
@@ -947,10 +733,8 @@ rhythm_summary <- function(qrs_loc, frequency, rhythm = NULL) {
   rr_rmssd <- sqrt(mean(diff(rr)^2)) / mean(rr)
   heart_rate <- 60 * frequency / median_rr
 
-  # A rate outside these bounds is not a rhythm, it is a counting error - most
-  # often beat annotations pooled across leads, or a sampling frequency that is
-  # not the one the positions were measured at. Neither is visible in any
-  # feature the caller reads afterwards, so it is said here.
+  # A rate outside these bounds is a counting error rather than a rhythm, and
+  # is not visible in any feature the caller reads afterwards.
   if (is.finite(heart_rate) && (heart_rate < 20 || heart_rate > 300)) {
     warning(
       "Implausible heart rate (",
@@ -968,24 +752,13 @@ rhythm_summary <- function(qrs_loc, frequency, rhythm = NULL) {
   af_like <- if (!is.null(rhythm)) {
     tolower(rhythm) %in% c("af", "afib", "atrial fibrillation", "flutter", "aflutter")
   } else {
-    # Irregularly irregular ventricular response. The coefficient of variation
-    # of the RR interval is Tateno and Glass's atrial fibrillation detector
-    # (Med Biol Eng Comput. 2001;39(6):664-671), which they report at 86.6%
-    # sensitivity and 84.3% specificity; the normalised RMSSD is the companion
-    # index used through the RR-irregularity detection literature.
-    #
-    # These three thresholds -- 0.12 and 0.10 here, 0.05 for `rr_regular` below
-    # -- are not from either. They were chosen here, deliberately permissive, to
-    # decide whether to warn rather than to diagnose anything.
+    # RR coefficient of variation and normalised RMSSD, the Tateno and Glass
+    # indices. The thresholds are this package's, not theirs.
     isTRUE(rr_cv >= 0.12 && rr_rmssd >= 0.10)
   }
 
-  # Read separately from `af_like`, and never overridden by the `rhythm` label,
-  # because it answers a different question: not "is there fibrillatory activity
-  # to measure" but "will the canceller leave it there". Regular RR means atrial
-  # activity can hold a fixed phase to the QRS, and a template built by
-  # stacking beats absorbs anything that does. Labelling a record "flutter" is
-  # precisely when this bites, so it must not be what silences it.
+  # Never overridden by the `rhythm` label: a record called "flutter" is
+  # precisely the case this exists for.
   rr_regular <- isTRUE(rr_cv < 0.05)
 
   list(
@@ -1124,8 +897,8 @@ cancel_ventricular_signal <- function(
     ))
   }
 
-  # Beat window. Wide enough to hold the whole QRST, but bounded so that a slow
-  # rhythm does not produce an absurdly long template.
+  # Wide enough to hold the whole QRST, bounded so a slow rhythm does not make
+  # an absurdly long template.
   rr <- diff(qrs_loc)
   median_rr <- if (length(rr) > 0) stats::median(rr) else frequency
   pre <- as.integer(round(0.20 * frequency))
@@ -1146,9 +919,7 @@ cancel_ventricular_signal <- function(
     ))
   }
 
-  # Only beats whose full window lies inside the record can be stacked. The rest
-  # are counted as skipped rather than being padded with zeros, which would
-  # otherwise drag the template toward baseline.
+  # Beats whose window runs off the record are skipped rather than padded.
   usable <- qrs_loc[(qrs_loc - pre) >= 1L & (qrs_loc + post) <= n]
   n_skipped <- length(qrs_loc) - length(usable)
 
@@ -1177,9 +948,7 @@ cancel_ventricular_signal <- function(
     vapply(windows, function(w) x[w], numeric(width))
   })
 
-  # Row-wise median across beats, per lead. Median rather than mean so that one
-  # ectopic or noisy beat does not deform the template that every other beat is
-  # then fitted against.
+  # Median rather than mean, so one ectopic beat does not deform the template.
   templates <- vapply(
     stacks,
     function(m) apply(m, 1, stats::median),
@@ -1187,8 +956,7 @@ cancel_ventricular_signal <- function(
   )
   templates <- matrix(templates, nrow = width, dimnames = list(NULL, lead_names))
 
-  # Morphology-based aberrancy, judged on the QRS proper rather than the whole
-  # window, and pooled across leads.
+  # Aberrancy judged on the QRS proper, pooled across leads.
   qrs_rows <- seq.int(
     max(1L, pre + 1L - as.integer(round(0.06 * frequency))),
     min(width, pre + 1L + as.integer(round(0.06 * frequency)))
@@ -1215,8 +983,7 @@ cancel_ventricular_signal <- function(
   aberrant <- !is.na(beat_corr) & beat_corr < aberrancy_threshold
   n_aberrant <- sum(aberrant)
 
-  # Rebuild the template from morphologically normal beats only, provided
-  # enough of them remain.
+  # Rebuild from normal beats only, where enough remain.
   if (n_aberrant > 0 && sum(!aberrant) >= min_beats) {
     templates <- vapply(
       stacks,
@@ -1227,24 +994,19 @@ cancel_ventricular_signal <- function(
   }
 
   if (method == "average_beat") {
-    # Each lead sees only its own template, which is the point of the
-    # comparison: no cross-lead degrees of freedom.
+    # Own template only; no cross-lead degrees of freedom.
     design_for <- function(l) cbind(1, templates[, l, drop = FALSE])
   } else {
-    # Own template plus the adjacent leads' -- Stridh and Sornmo's model, and
-    # not every lead's. Every lead gives the fit enough freedom to follow the
-    # atrial signal lying in the window and subtract it: on `muse-sinus` with a
-    # known f-wave added, an all-lead fit kept 43-62% of it inside the beat
-    # windows against 82-88% for this design, for a tenth more residual.
+    # Own template plus the adjacent leads', which is Stridh and Sornmo's
+    # model; see the cancellation section of `?extract_f_waves`.
     neighbours <- adjacent_leads(lead_names)
     design_for <- function(l) {
       cbind(1, templates[, neighbours[[l]], drop = FALSE])
     }
   }
 
-  # Guard against rank deficiency. Derived-lead exports and flat leads make the
-  # template columns linearly dependent, and a record should degrade to the
-  # well-conditioned columns rather than fail outright.
+  # Derived-lead exports and flat leads make the template columns linearly
+  # dependent; degrade to the well-conditioned ones rather than fail.
   qr_cache <- list()
   for (l in lead_names) {
     X <- design_for(l)
@@ -1257,29 +1019,12 @@ cancel_ventricular_signal <- function(
     qr_cache[[l]] <- qx
   }
 
-  # The ventricular estimate is accumulated into a full-length buffer with a
-  # tapered weight. When RR is short the windows of consecutive beats overlap,
-  # and accumulating this way subtracts the overlap once with a smooth crossfade
-  # instead of subtracting it twice or leaving a step discontinuity.
+  # Accumulated into a full-length buffer with a tapered weight, so that beat
+  # windows overlapping at short RR are subtracted once with a crossfade.
   taper <- tukey_window(width, ramp = 0.10)
-  # `pmax(weight, 1)` and not `weight`: dividing by the weight itself cancels
-  # the taper exactly wherever only one window covers a sample, so subtraction
-  # would step from the full fitted value to zero at the outer edge of every
-  # covered region. On the bundled `muse-af` record subtraction switched on at 3
-  # to 9 percent of the ventricular estimate's own peak -- a median of 46
-  # digital units, against 0.3 with the taper kept -- once per beat.
-  #
-  # What that costs is not measurable here: the harmonic share of 2.5-15 Hz
-  # atrial power moves by 0.0005 on `muse-af`, and by as little on a synthetic
-  # record slow enough that no two beat windows overlap. The step is removed
-  # because a discontinuity the method never intended is not something to leave
-  # in a signal that is about to be read spectrally, not because any returned
-  # feature was seen to move.
-  #
-  # The cost is that the outermost tenth of an unoverlapped window has only
-  # part of its ventricular estimate removed. That is the far tail of the beat,
-  # 200 ms before the R peak and 500 ms after it, where the QRST is near
-  # baseline anyway -- and a ramp there is a smaller error than a step.
+  # `pmax(weight, 1)` and not `weight`: dividing by the weight itself would
+  # cancel the taper wherever one window covers a sample, stepping subtraction
+  # from the full fitted value to zero at the edge of every covered region.
 
   ventricular <- lapply(lead_names, function(l) numeric(n))
   names(ventricular) <- lead_names
@@ -1447,10 +1192,8 @@ analyze_atrial_signal <- function(
     results <- c(results, amp)
   }
 
-  # One dominant frequency, shared by everything that needs one: the rate, the
-  # organisation index and the main atrial wave. `extract_f_waves()` passes the
-  # record's in; a bare call estimates this lead's own. Not estimated where
-  # nothing will read it.
+  # `extract_f_waves()` passes the record's in; a bare call estimates this
+  # lead's own.
   df <- dominant_frequency
   if (is.null(df) && needs_dominant_frequency(characteristics, entropy_input)) {
     df <- calculate_dominant_frequency(
@@ -1464,10 +1207,8 @@ analyze_atrial_signal <- function(
   if ("dominant_frequency" %in% characteristics) {
     results$dominant_rate <- df * 60
 
-    # The harmonic index is the diagnostic that separates a fibrillatory peak
-    # from ventricular residual: residual energy sits on integer multiples of
-    # the heart rate, so the index comes out an integer. Read it as a screen and
-    # not a test -- see `harmonic_flag()` for why.
+    # Residual ventricular energy sits on integer multiples of the heart rate,
+    # so a contaminated peak makes this an integer.
     if (!is.null(qrs_loc) && length(qrs_loc) >= 2) {
       median_rr <- stats::median(diff(qrs_loc))
       results$harmonic_overlap <- df * median_rr / frequency
@@ -1479,10 +1220,8 @@ analyze_atrial_signal <- function(
 
   }
 
-  # Organisation is a share of band power at the dominant frequency, so it needs
-  # one -- but asking for it is enough. It used to be computed only inside the
-  # branch above, so `f_characteristics = "organization"` on its own returned a
-  # table with no organisation column in it and said nothing.
+  # A share of band power at the dominant frequency, so it needs one; asking
+  # for it is enough.
   if ("organization" %in% characteristics) {
     results$organization_index <- calculate_organization_index(
       atrial_signal,
@@ -1491,10 +1230,8 @@ analyze_atrial_signal <- function(
     )
   }
 
-  # The entropy is taken of the broadband cancelled signal or of the main
-  # atrial wave, the band around the dominant frequency that Alcaraz and Rieta
-  # tuned the parameters on. No dominant frequency means no main atrial wave,
-  # and the entropy is then NA rather than a number computed on nothing.
+  # No dominant frequency means no main atrial wave, and the entropy is NA
+  # rather than computed on nothing.
   entropy_signal <- NULL
   if (any(c("sample_entropy", "approximate_entropy") %in% characteristics)) {
     entropy_signal <- if (entropy_input == "main_atrial_wave") {
@@ -1511,9 +1248,7 @@ analyze_atrial_signal <- function(
     }
   }
 
-  # The tolerance is a multiple of the standard deviation of the signal the
-  # entropy is taken of -- the main atrial wave's, not the broadband signal's,
-  # when that is what is being measured
+  # A multiple of the standard deviation of whichever signal is measured.
   r <- if (is.null(entropy_signal)) {
     NULL
   } else {
@@ -1565,8 +1300,8 @@ refuse_holes <- function(x, what) {
       " cannot be computed on a series holding ",
       n_bad,
       " non-finite samples. Removing them would join stretches that are not ",
-      "adjacent and the embedded vectors spanning the join would be compared ",
-      "as though they were; interpolate or trim the record first.",
+      "adjacent and treat them as though they were; interpolate or trim the ",
+      "record first.",
       call. = FALSE
     )
   }
@@ -1777,11 +1512,8 @@ amplitude_features <- function(
   idx <- unlist(lapply(segs, function(s) seq.int(s[1], s[2])))
   idx <- idx[idx >= 1 & idx <= n]
 
-  # Peak-to-peak per segment, then the median across segments
-  # Both amplitudes are summarised the same way: measured within each segment,
-  # then the median across segments. A pooled figure over every TQ sample at
-  # once would let one noisy segment carry the lead, and the segments are not
-  # exchangeable -- they vary in length with the RR interval.
+  # Both amplitudes are measured within each segment, then the median across
+  # segments; the segments vary in length with the RR interval.
   per_segment <- function(f) {
     vapply(
       segs,
@@ -1804,16 +1536,8 @@ amplitude_features <- function(
     f_amplitude_p2p = p2p_median,
     f_amplitude_rms = rms_median,
     qrs_amplitude = qrs_amp,
-    # Dividing by the QRS excursion in the same lead cancels the thoracic
-    # transfer function to first order: the ventricular signal traverses the
-    # same tissue, so it carries the same attenuation. That matters for
-    # comparison between patients, where raw amplitude is dominated by body
-    # habitus rather than by atrial physiology. This is the Alcaraz-Rieta
-    # group's normalised f-wave amplitude -- RMS f-wave amplitude over the
-    # R-peak magnitude -- with a polarity-free denominator and as a fraction
-    # rather than a percentage. RMS and not peak-to-peak in the numerator, so
-    # that the segment-length confound of the peak-to-peak stays out of the one
-    # measure meant for comparison between patients.
+    # Dividing by the QRS excursion cancels the thoracic transfer function to
+    # first order; see the `normalize` argument of `?extract_f_waves`.
     f_ratio = if (is.finite(qrs_amp) && qrs_amp > 0) rms_median / qrs_amp else NA_real_,
     tq_fraction = length(idx) / n
   )
@@ -1934,10 +1658,6 @@ assemble_feature_table <- function(features, leads, normalize = "none") {
   }
 
   # `f_amplitude` names whichever amplitude the caller asked to work in.
-  # Normalisation is never the silent default, since it changes the units. The
-  # unnormalised default is the root-mean-square rather than the peak-to-peak,
-  # because peak-to-peak grows with the length of the segment it is taken over
-  # and TQ segment length is set by the RR interval.
   if (normalize == "qrs" && "f_ratio" %in% names(dt)) {
     data.table::set(dt, j = "f_amplitude", value = dt$f_ratio)
   } else if ("f_amplitude_rms" %in% names(dt)) {
@@ -2004,8 +1724,7 @@ calculate_welch_spectrum <- function(
     starts <- 1L
   }
 
-  # Hann taper controls leakage from the strong low-frequency content that
-  # survives bandpass filtering.
+  # Hann taper, controlling leakage from surviving low-frequency content.
   w <- 0.5 * (1 - cos(2 * pi * (seq_len(nperseg) - 1) / (nperseg - 1)))
   win_power <- sum(w^2)
 
@@ -2023,8 +1742,8 @@ calculate_welch_spectrum <- function(
 
   spec <- acc / length(starts)
 
-  # One-sided: fold the power from the negative frequencies onto the positive
-  # ones, leaving DC and Nyquist alone
+  # One-sided: fold negative-frequency power onto the positive, leaving DC and
+  # Nyquist alone.
   if (n_out > 2) {
     interior <- seq.int(2L, n_out - as.integer(nfft %% 2 == 0))
     spec[interior] <- 2 * spec[interior]
@@ -2221,8 +1940,8 @@ calculate_organization_index <- function(
     return(NA_real_)
   }
 
-  # The dominant peak and its harmonics, each taken once even where two windows
-  # overlap, and each confined to the reference band
+  # The dominant peak and its harmonics, each taken once and confined to the
+  # reference band.
   windows <- lapply(seq.int(0L, as.integer(n_harmonics)), function(k) {
     centre <- (k + 1L) * dominant_frequency
     hw <- if (k == 0L) half_width else half_width * 1.5
@@ -2306,10 +2025,7 @@ detect_QRS <- function(signal, frequency, window_size = 0.150) {
   threshold <- mean(integrated_signal, na.rm = TRUE) +
     0.5 * stats::sd(integrated_signal, na.rm = TRUE)
 
-  # A local maximum rises into the sample and falls out of it. Both comparisons
-  # used to test for a rise, which flags every sample on a rising limb instead;
-  # with the refractory loop below taking the first of each cluster, what came
-  # back was the threshold crossing rather than the peak.
+  # A local maximum rises into the sample and falls out of it.
   n <- length(integrated_signal)
   rises_into <- c(FALSE, integrated_signal[-n] < integrated_signal[-1])
   falls_out_of <- c(integrated_signal[-1] < integrated_signal[-n], FALSE)
@@ -2441,8 +2157,7 @@ calculate_approximate_entropy <- function(x, m = 2, r = NULL) {
   if (length(x) < m + 2) {
     return(NA_real_)
   }
-  # -1 is the flag telling the C++ side to compute the tolerance itself; NULL
-  # cannot cross the boundary
+  # -1 tells the C++ side to compute the tolerance itself; NULL cannot cross.
   if (is.null(r)) {
     r <- -1
   }
@@ -2450,101 +2165,63 @@ calculate_approximate_entropy <- function(x, m = 2, r = NULL) {
   calculate_approximate_entropy_cpp(x, as.integer(m), as.double(r))
 }
 
-#' Diagnostics returned with every fibrillatory estimate, and where they came from
+#' Diagnostics returned with every fibrillatory estimate
 #'
-#' @description Not a function. This documents the diagnostic fields that
-#'   [extract_f_waves()] returns beside each spectral feature, why they must be
-#'   read together with it, and -- for each output of the fibrillatory analysis
-#'   -- whether it is a published quantity, an adaptation of one, or specific to
-#'   this package.
+#' @description Not a function. This documents the diagnostic fields
+#'   [extract_f_waves()] returns beside each spectral feature, and where each
+#'   output comes from.
 #'
 #' @details
 #'
-#' # Where each output comes from
+#' # Provenance
 #'
-#' A number with no citation should be assumed to be wrong until it has one, so
-#' the provenance is stated here rather than left to be inferred.
+#' A number with no citation should be assumed wrong until it has one, so the
+#' provenance is stated rather than left to be inferred.
 #'
-#' **Published, and computed as published.** `dominant_rate` is the atrial
-#' fibrillatory rate, reported in fibrillations per minute as the literature
-#' does and read from lead V1 by default as the literature does (Bollmann et
-#' al. 2006; An et al. 2024; Escribano et al. 2024). `f_amplitude_p2p` is
-#' fibrillatory wave amplitude, the measure behind the coarse-versus-fine
-#' distinction: Li et al. called atrial fibrillation coarse at a peak-to-peak
-#' amplitude of 1 mm or more in V1, and found left atrial appendage dysfunction
-#' and thrombus more common in those patients. `rr_cv` is the coefficient of
-#' variation of the RR interval, which Tateno and Glass used to detect atrial
-#' fibrillation at 86.6% sensitivity and 84.3% specificity.
+#' **Published, and computed as published.** `dominant_rate`, the atrial
+#' fibrillatory rate in fibrillations per minute, read from V1 (Bollmann et al.
+#' 2006; An et al. 2024). `f_amplitude_p2p`, the measure behind the
+#' coarse-versus-fine distinction (Li et al. 1995). `rr_cv`, the RR coefficient
+#' of variation (Tateno and Glass 2001).
 #'
-#' **Adapted from a published quantity.** `sample_entropy` is Richman and
-#' Moorman's statistic with the embedding dimension, tolerance and sampling
-#' rate that Alcaraz et al. tuned for atrial fibrillation -- but they tuned
-#' them on the *main atrial wave*, lead V1's atrial signal narrowed to a band
-#' around its dominant frequency, and by default it is computed here on the
-#' broadband cancelled signal, which reads higher (0.16 against 0.12 on
-#' `muse-af` V1). `entropy_input = "main_atrial_wave"` computes it on that wave
-#' through the 3 Hz band they selected, and with `entropy_tolerance = 0.25` on
-#' their exact parameter set. `f_ratio` is the
-#' Alcaraz-Rieta group's normalised f-wave amplitude, the RMS f-wave amplitude
-#' over the R-peak magnitude, with the peak-to-peak QRS excursion as the
-#' denominator and as a fraction rather than a percentage, so proportional to
-#' theirs and not equal. `organization_index` follows Everett's definition and
-#' An's surface implementation but is not on their scale; see
-#' [calculate_organization_index()]. `cancellation_residual` is a variant of the
-#' published ventricular residue index, on a different normalisation.
+#' **Adapted from a published quantity.** `sample_entropy` uses the parameters
+#' Alcaraz et al. tuned, but by default on the broadband cancelled signal rather
+#' than on the main atrial wave they tuned them on, and reads higher for it.
+#' `f_ratio` is their normalised f-wave amplitude with a different denominator,
+#' so proportional and not equal. `organization_index` follows Everett's
+#' definition but is not on its scale; see [calculate_organization_index()].
+#' `cancellation_residual` is a variant of the published ventricular residue
+#' index on a different normalisation.
 #'
-#' **Specific to this package, with no published definition.**
-#' `harmonic_overlap` and `on_harmonic`, described below.
+#' **Specific to this package.** `harmonic_overlap` and `on_harmonic`.
 #'
 #' **Package operating points, not published cut-points.** `af_like` fires at an
 #' RR coefficient of variation of 0.12 with a normalised RMSSD of 0.10, and
-#' `rr_regular` below 0.05. The indices are the published ones; these three
-#' thresholds were chosen here, and exist to decide whether to warn rather than
-#' to diagnose anything.
+#' `rr_regular` below 0.05.
 #'
-#' # The diagnostic fields
+#' # The fields
 #'
-#' \describe{
-#'   \item{`harmonic_overlap`}{How many fibrillatory cycles fit into one average
-#'     heartbeat: the dominant frequency divided by the heart rate, both in Hz.
-#'     Ventricular energy that cancellation failed to remove sits on integer
-#'     multiples of the heart rate, so a contaminated peak makes this a whole
-#'     number. **This is not a published quantity.** The concern behind it is
-#'     established -- Ng and Goldberger set out how a dominant frequency can
-#'     report ventricular residual rather than atrial activity -- but no paper
-#'     defines this ratio, and the name should not be read as naming something
-#'     from the literature. It was called `harmonic_index` in an earlier version,
-#'     which implied more than it should have.}
-#'   \item{`on_harmonic`}{`TRUE` when `harmonic_overlap` is within `tol` of an
-#'     integer. **`dominant_rate` must not be used without conditioning on
-#'     this.** A contaminated estimate is precise, wrong, and highly
-#'     reproducible, because heart rate is highly reproducible within a patient.
-#'     Validating the feature by test-retest reliability will therefore select
-#'     the artifact. It is a sensitive screen rather than a specific test: the
-#'     overlap of an honest peak is a ratio of two unrelated numbers, so with
-#'     integers spaced one apart a tolerance of 0.15 lands on one about three
-#'     times in ten by arithmetic alone, and excluding every flagged record
-#'     discards roughly a third of the good ones with the bad. Read it beside
-#'     `cancellation_residual`; a flagged record with a small residual is
-#'     probably a coincidence.}
-#'   \item{`cancellation_residual`}{Residual energy in a window around each QRS
-#'     as a fraction of that window's energy before cancellation. Model-free, so
-#'     it is independent of any assumption about the atrial spectrum. It reports
-#'     what cancellation *failed* to remove, never what it removed and should not
-#'     have; see `rr_regular` for that.}
-#'   \item{`rr_regular`}{`TRUE` when the ventricular response is regular (RR CV
-#'     below 0.05). Cancellation subtracts whatever repeats at a fixed phase to
-#'     the QRS, so on a regular rhythm it takes the atrial signal with it -
-#'     flutter conducting at a fixed ratio loses most of its wave, and its
-#'     `organization_index` collapses into the range fibrillation occupies.
-#'     `cancellation_residual` is *small* when this happens, because the template
-#'     fits better for having absorbed the atrial wave, so this is the only field
-#'     that reports it. See the cancellation section of [extract_f_waves()].}
-#'   \item{`tq_fraction`}{Share of the record that was electrically silent and
-#'     therefore usable for amplitude measurement.}
-#'   \item{`n_beats_cancelled`, `n_beats_skipped`, `n_beats_aberrant`}{How much
-#'     of the record was actually processed.}
-#' }
+#' - `harmonic_overlap` - how many fibrillatory cycles fit into one average
+#'   heartbeat, the dominant frequency over the heart rate. Residual ventricular
+#'   energy sits on multiples of the heart rate, so a contaminated peak makes
+#'   this a whole number.
+#' - `on_harmonic` - `TRUE` when `harmonic_overlap` is within `tol` of an
+#'   integer. A sensitive screen and not a specific test: an honest peak lands
+#'   on an integer about three times in ten by arithmetic alone, so excluding
+#'   every flagged record discards roughly a third of the good ones. Read it
+#'   beside `cancellation_residual`, which says whether there was residual for
+#'   the peak to have come from.
+#' - `cancellation_residual` - residual energy in a window around each QRS as a
+#'   fraction of that window's energy before cancellation. It reports what
+#'   cancellation failed to remove, never what it removed and should not have.
+#' - `rr_regular` - `TRUE` when the ventricular response is regular. Flutter
+#'   conducting at a fixed ratio has its wave absorbed into the cancellation
+#'   template, and this is the only field that reports it; see the flutter
+#'   section of [extract_f_waves()].
+#' - `tq_fraction` - share of the record electrically silent and so usable for
+#'   amplitude measurement.
+#' - `n_beats_cancelled`, `n_beats_skipped`, `n_beats_aberrant` - how much of the
+#'   record was actually processed.
 #'
 #' @references
 #' Ng J, Goldberger JJ. Understanding and interpreting dominant frequency

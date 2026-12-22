@@ -20,11 +20,9 @@ Version 0.3.0 is a breaking release.
 
 ## Test environments
 
-* local: macOS (darwin, R 4.6.1)
+* local: macOS (darwin, R 4.6.2)
 * GitHub Actions:
-  - windows-latest (R release)
-  - macOS-latest (R release)
-  - ubuntu-latest (R devel, release, oldrel)
+  - ubuntu-latest (R release)
 
 ## Downstream dependencies
 

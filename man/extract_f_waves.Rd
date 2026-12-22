@@ -31,13 +31,11 @@ extract_f_waves(
 \arguments{
 \item{object}{An object of class \code{EGM} or of subclass \link{ECG}. An \code{EGM} from an
 electrophysiology study is reduced to its surface leads first (see
-\code{\link[=as_ECG]{as_ECG()}}); a record with no surface leads is an error, since a
-fibrillatory wave cannot be read from an intracardiac channel.}
+\code{\link[=as_ECG]{as_ECG()}}); a record with no surface leads is an error.}
 
-\item{lead}{Optional. A character vector of leads to analyse. If \code{NULL}
-(default), all available surface leads are processed. Cancellation always
-uses every available surface lead regardless of this argument, since the
-spatiotemporal fit draws on all of them.}
+\item{lead}{Optional character vector of leads to report features for.
+Defaults to every available surface lead. Cancellation always uses all of
+them regardless, since the spatiotemporal fit draws on all of them.}
 
 \item{qrs_loc}{Optional integer vector of QRS sample positions, at the
 record's own sampling frequency. If \code{NULL} (default), positions are taken
@@ -46,19 +44,11 @@ detected from a multi-lead composite.}
 
 \item{channel}{The lead whose beat annotations give the QRS positions, given
 as a channel number or name. Required when the annotations span more than
-one channel: pooled across twelve leads they report twelve times as many
-beats as the record holds, and every rhythm measure derived from them
-follows. See the channels section.
+one channel. Supplying \code{qrs_loc} does not make it unnecessary, since the TQ
+segments are still read from annotations.}
 
-Supplying \code{qrs_loc} does not make this unnecessary. The beat positions come
-from \code{qrs_loc} then, but the TQ segments are still read from annotations,
-and pooled across leads they overlap and cover the record several times
-over. A record whose annotations span more than one channel is an error
-either way.}
-
-\item{cancel_method}{Ventricular cancellation method. Either
-\code{"spatiotemporal"} (default) or \code{"average_beat"}, the single-lead Slocum
-predecessor kept as the comparison baseline.}
+\item{cancel_method}{Ventricular cancellation method, either
+\code{"spatiotemporal"} (default) or \code{"average_beat"}.}
 
 \item{f_characteristics}{Character vector of features to compute. Any of
 \code{"amplitude"}, \code{"dominant_frequency"}, \code{"organization"}, \code{"sample_entropy"},
@@ -67,160 +57,90 @@ predecessor kept as the comparison baseline.}
 \item{amplitude_window}{Where amplitude is measured. \code{"tq"} (default)
 restricts measurement to the TQ segments, where the ventricles are
 electrically silent. \code{"all"} uses the whole record, which confounds
-fibrillatory amplitude with cancellation error, since whatever cancellation
-fails to remove is concentrated at the QRS.}
+fibrillatory amplitude with cancellation error.}
 
 \item{normalize}{Amplitude normalisation. \code{"none"} (default) leaves
-\code{f_amplitude} as \code{f_amplitude_rms}, in raw signal units. \code{"qrs"} points it
-at \code{f_ratio} instead, which divides the root-mean-square amplitude by the
-QRS excursion in the same lead. The intent is to cancel the thoracic
-transfer function to first order -- the ventricular signal crosses the same
-tissue, so it carries the same attenuation -- and so make amplitudes
-comparable \emph{between} patients of different body habitus. Every amplitude
-column is always returned, and this argument only sets which one
+\code{f_amplitude} as \code{f_amplitude_rms}, in raw signal units; \code{"qrs"} points it
+at \code{f_ratio}, the RMS amplitude over the QRS excursion in the same lead.
+Dividing by the QRS cancels the thoracic transfer function to first order
+and so makes amplitudes comparable between patients of different habitus.
+Every amplitude column is returned either way; this only sets which one
 \code{f_amplitude} refers to.
 
-\code{f_ratio} is the package's form of the \emph{normalised f-wave amplitude} of the
-Alcaraz-Rieta group, who express the root-mean-square f-wave amplitude as a
-percentage of the R-peak magnitude to remove recording gain, skin
-conductivity and electrode impedance (Escribano et al. 2024). It differs in
-the denominator -- the peak-to-peak QRS excursion within 60 ms of the R
-peak on the unfiltered lead, which does not depend on the polarity of the
-QRS -- and in being a fraction rather than a percentage, so the two are
-proportional and not equal. Earlier versions divided the peak-to-peak
-amplitude instead, which put the length confound below into the one
-measure meant for comparison between patients.
-
-RMS is the default because peak-to-peak is a maximum over the segment and
-so grows with the segment's length: on white noise its expectation rises
-58\% between a 20-sample and a 400-sample window. TQ segments are as long as
-the RR interval lets them be, which is irregular within an AF record by
-definition and shorter at higher rates between patients, so
-\code{f_amplitude_p2p} carries a heart-rate confound that \code{f_amplitude_rms} and
-\code{f_ratio} do not. Peak-to-peak is nonetheless the measure the coarse-
-versus-fine literature uses: Li et al. tied a coarse f-wave -- 1 mm or
-more in V1 -- to left atrial appendage dysfunction and thrombus.}
+RMS rather than peak-to-peak, because peak-to-peak is a maximum over its
+segment and TQ segment length is set by the RR interval, so
+\code{f_amplitude_p2p} carries a heart-rate confound. Peak-to-peak is
+nonetheless the measure the coarse-versus-fine literature uses (Li et al.
+1995).}
 
 \item{band}{Numeric length-2 vector giving the frequency band searched for the
-dominant fibrillatory frequency, in Hz. Default \code{c(4, 10)}. Sustained atrial
-fibrillation is usually quoted at 4-10 Hz. Typical atrial flutter is
-4-5.5 Hz, and slow or drug-modified flutter falls below 4 Hz, so widen this
-when flutter is expected. Alcaraz and Rieta take the largest peak in
-3-9 Hz as the main atrial frequency.}
+dominant fibrillatory frequency, in Hz. Default \code{c(4, 10)}. Widen it when
+flutter is expected, which runs slower.}
 
 \item{entropy_rate}{Sampling rate in Hz to which the atrial signal is
-decimated before entropy is computed, or \code{NULL} to compute at the record's
-own rate. Default 256.
-
-Entropy is O(n^2), so this is the argument that decides how long a batch
-takes. It is not free to lower it: Alcaraz et al. (2010) tuned sample
-entropy for this exact task and found classification degraded below 256 Hz,
-which is why that is the default rather than a rate chosen from the
-fibrillatory bandwidth. A lower value returns a number that is cheaper and
-outside the range the parameter set was validated on.}
+decimated before entropy is computed, or \code{NULL} for the record's own rate.
+Default 256, the rate Alcaraz et al. (2010) tuned for this task; below it
+classification degrades. Entropy is O(n^2), so this argument decides how
+long a batch takes.}
 
 \item{entropy_input}{What the entropy is computed on. \code{"broadband"}
 (default) uses the cancelled signal in its 0.5-30 Hz passband.
-\code{"main_atrial_wave"} first band-pass filters it to \code{entropy_bandwidth} Hz
-centred on the dominant frequency, which is the \emph{main atrial wave} that
-Alcaraz and Rieta compute sample entropy on, and on which the \code{m}, \code{r} and
-256 Hz defaults were tuned (Alcaraz and Rieta 2009; Alcaraz et al. 2010);
-see \code{entropy_bandwidth} and \code{entropy_tolerance} for their exact settings.
-The two are not on one scale: on \code{muse-af} lead V1 the broadband value is
-0.16 and the main-atrial-wave value 0.12. The broadband default is kept
-because the narrow band inherits whatever is wrong with the dominant
-frequency -- a peak sitting on a heart-rate harmonic filters out the atrial
-signal and keeps the residual -- so read the main-atrial-wave entropy only
-with \code{on_harmonic} beside it.}
+\code{"main_atrial_wave"} first narrows it to \code{entropy_bandwidth} Hz around the
+dominant frequency, which is what Alcaraz and Rieta tuned their parameters
+on. The two are not on one scale. Broadband is the default because the
+narrow band inherits whatever is wrong with the dominant frequency.}
 
 \item{entropy_bandwidth}{Width in Hz of the band kept around the dominant
 frequency for \code{entropy_input = "main_atrial_wave"}. Default 3, the value
-Alcaraz and Rieta (2009, section 3.3) selected: the band has to be
-narrower than 6 Hz so that the first harmonic is excluded, and of the
-bandwidths and filter orders they tried, 3 Hz with a 768-coefficient
-linear-phase FIR at 1 kHz classified terminating from non-terminating
-episodes best. The filter here is a third-order Butterworth band-pass run
-forwards and backwards, zero-phase as theirs was linear-phase, and at
-least as selective: for a 6 Hz dominant frequency it is about 27 dB down
-1.5 Hz outside the band and about 57 dB down at the first harmonic.}
+Alcaraz and Rieta (2009) selected; it must stay under 6 Hz so the first
+harmonic is excluded.}
 
 \item{entropy_tolerance}{The sample entropy tolerance \code{r}, as a multiple of
 the standard deviation of the signal the entropy is taken of. Default 0.2.
-Alcaraz and Rieta (2009) tested 0.1, 0.15, 0.2 and 0.25 with \code{m} of 1 and
-2 on the main atrial wave, found the outcomes very similar, and selected
-\code{m = 2} with 0.25; pass \code{entropy_tolerance = 0.25} with
-\code{entropy_input = "main_atrial_wave"} to match them exactly.}
+Pass 0.25 with \code{entropy_input = "main_atrial_wave"} for Alcaraz and Rieta's
+exact parameter set.}
 
 \item{spectrum}{Where the dominant frequency is read from. \code{"V1"} (default)
-takes it from the cancelled lead V1 and shares it with every lead, which is
-how the atrial fibrillatory rate is reported: V1 lies nearest the right
-atrium and carries the largest f-waves relative to the ventricular signal,
-so it is the lead the surface-ECG literature analyses (Bollmann et al.
-2006; An et al. 2024; Escribano et al. 2024). A record without V1 is an
-error when something needs the frequency -- pass \code{"pooled"} or \code{"lead"}.
-
-\code{"pooled"} takes it from a spectrum averaged across the analysed leads,
-each normalised to unit power in 2.5-15 Hz first so that one
-high-amplitude lead does not dictate the peak. This is not a published
-procedure, and it weights a lead carrying no atrial signal the same as V1.
-It also buys less than the lead count suggests: four of the twelve leads
-are exact linear combinations of I and II, so at most eight can be
-independent, and the atrial signal is close to a single dipole, so fewer
-are. On the bundled \code{muse-af} record the correlation matrix of the twelve
-cancelled leads has a participation ratio of 1.7, making the variance
-reduction about 1.3-fold rather than the 3.5-fold twelve independent leads
-would give.
-
-\code{"lead"} estimates it in each lead separately, so \code{dominant_rate} differs
-from row to row; on \code{muse-af} it spans 313 to 465 per minute across the
-twelve. Whichever is chosen, \code{organization_index} and the main atrial wave
-are computed at the same frequency as \code{dominant_rate} reports.}
+takes it from the cancelled lead V1 and shares it with every lead, V1 being
+the lead the surface-ECG literature analyses; a record without V1 is an
+error when something needs the frequency. \code{"pooled"} averages a spectrum
+across the analysed leads, each normalised to unit power first. \code{"lead"}
+estimates it separately in each lead, so \code{dominant_rate} differs from row
+to row. \code{organization_index} and the main atrial wave are always computed
+at the frequency \code{dominant_rate} reports.}
 
 \item{rhythm}{Optional character string naming the rhythm, e.g. \code{"af"},
-\code{"flutter"}, \code{"sinus"}. Used only to decide whether to warn. If \code{NULL}
-(default), rhythm is inferred from RR irregularity.}
+\code{"flutter"}, \code{"sinus"}. Recorded on the result; it does not change what is
+computed.}
 
 \item{tol}{Numeric tolerance for the harmonic test. A peak is flagged
-\code{on_harmonic} when its harmonic index falls within \code{tol} of an integer.
-Default 0.15.
-
-This is a sensitive screen and not a specific test, and the difference is
-large enough to plan around. The harmonic index of an uncontaminated peak
-is a ratio of two unrelated numbers, so with integers spaced one apart a
-tolerance of 0.15 lands on one 30\% of the time by arithmetic alone --
-simulated at 0.301 for a dominant frequency uniform on 4-10 Hz and a heart
-rate uniform on 60-160 bpm, and flat across rate. Excluding every flagged
-record therefore discards roughly a third of the good ones too. Read it
-with \code{cancellation_residual}, which says whether there was residual for the
-peak to have come from.}
+\code{on_harmonic} when \code{harmonic_overlap} falls within \code{tol} of an integer.
+Default 0.15. This is a sensitive screen and not a specific test; see
+\link{f_wave_diagnostics}.}
 
 \item{min_beats, aberrancy_threshold}{Passed to
-\code{\link[=cancel_ventricular_signal]{cancel_ventricular_signal()}}. See there for what each is guarding.}
+\code{\link[=cancel_ventricular_signal]{cancel_ventricular_signal()}}.}
 
 \item{keep_signal}{Logical. If \code{TRUE}, the cancelled atrial signals are
 returned alongside the features. Default \code{FALSE}, since retaining them
 across a large batch is expensive.}
 
 \item{verbose}{Logical. If \code{TRUE} (default), report which leads are analysed.
-This controls the progress message only. The rhythm warnings are raised
-either way: batch processing is where \code{verbose = FALSE} gets set, and it is
-also where an unnoticed flutter record does the most damage.}
+This controls the progress message only; the flutter warning is raised
+either way.}
 }
 \value{
-An object of class \code{f_wave_analysis}, a list with:
-
-\describe{
-\item{\code{features}}{A \code{data.table} with one row per lead, holding
+A \code{list} with:
+\itemize{
+\item \code{features} - a \code{data.table} with one row per lead, holding
 \code{f_amplitude_p2p}, \code{f_amplitude_rms}, \code{qrs_amplitude}, \code{f_ratio},
-\code{dominant_rate}, \code{organization_index}, \code{sample_entropy}, and the
-per-lead diagnostics \code{harmonic_overlap}, \code{on_harmonic},
-\code{cancellation_residual}, and \code{tq_fraction}.}
-\item{\code{record}}{A one-row \code{data.table} of record-level values, including
-\code{n_beats_cancelled}, \code{n_beats_skipped}, \code{n_beats_aberrant},
-\code{heart_rate}, \code{rr_cv}, \code{af_like}, and
-\code{rr_regular} - the flag that the cancellation may have taken the atrial
-signal with it, described in the cancellation section.}
-\item{\code{signal}}{The cancelled atrial signals, when \code{keep_signal = TRUE}.}
+\code{dominant_rate}, \code{organization_index}, \code{sample_entropy}, and the per-lead
+diagnostics \code{harmonic_overlap}, \code{on_harmonic}, \code{cancellation_residual},
+and \code{tq_fraction}.
+\item \code{record} - a one-row \code{data.table} of record-level values, including
+\code{n_beats_cancelled}, \code{n_beats_skipped}, \code{n_beats_aberrant}, \code{heart_rate},
+\code{rr_cv}, \code{af_like}, and \code{rr_regular}.
+\item \code{signal} - the cancelled atrial signals, when \code{keep_signal = TRUE}.
 }
 }
 \description{
@@ -229,106 +149,64 @@ by cancelling the ventricular (QRST) contribution, then summarises the
 residual fibrillatory signal in each lead.
 }
 \section{Cancellation}{
-The default \code{cancel_method = "spatiotemporal"} implements the \emph{spatial} half
-of Stridh and Sornmo (2001). A single set of QRS positions is shared by every
-lead, and a template beat is formed for each lead by taking the \emph{median}
-across beats. Each individual beat, in each lead, is then fitted by least
-squares to a linear combination of the templates of that lead and its
-\emph{adjacent} leads plus an intercept, and the fit is subtracted. Adjacency runs
-along the two chains the leads sit on -- the frontal leads in Cabrera order
-(aVL, I, -aVR, II, aVF, III) and the precordials V1 to V6 -- so a lead is
-fitted against at most three templates. A lead that is not a surface lead
-takes its neighbours in the order it was given.
+\code{cancel_method = "spatiotemporal"} implements the spatial half of Stridh and
+Sornmo (2001). A single set of QRS positions is shared by every lead, and a
+template beat is formed per lead as the median across beats. Each beat is
+then fitted by least squares to the templates of its own lead and its
+adjacent leads plus an intercept, and the fit is subtracted. Adjacency runs
+along the frontal leads in Cabrera order and along V1 to V6, so a lead is
+fitted against at most three templates.
 
-Adjacent, and not all twelve, is the published model, and the difference is
-not academic. A single-lead template cannot absorb the beat-to-beat rotation
-of the heart's electrical axis caused by respiration and by varying
-ventricular filling, which is the dominant reason a template fails to fit its
-own beat; what it leaves behind is periodic at the heart rate and lands on
-heart-rate harmonics, inside the band this function reads. Two neighbouring
-templates are enough freedom to follow that rotation. Twelve are enough to
-follow the atrial signal lying in the beat window as well, and to subtract
-it. Measured on the bundled \code{muse-sinus} record with a fibrillatory wave of
-known amplitude added at 5.3, 6.4 and 7.7 Hz (heart rate 90, beat windows
-covering 95\% of the record), the share of that wave surviving inside the
-beat windows was:\tabular{lll}{
-   Templates fitted \tab Surviving \tab Residual at the QRS \cr
-   all twelve \tab 43-62\% \tab 0.066-0.075 \cr
-   own and adjacent \tab 82-88\% \tab 0.074-0.084 \cr
-   own only (\code{"average_beat"}) \tab 91\% \tab 0.079-0.086 \cr
+Fitting against every lead instead gives the model enough freedom to follow
+the atrial signal lying in the beat window and subtract it with the QRST;
+adjacent leads are enough to follow the beat-to-beat rotation of the
+electrical axis, which is what a single template cannot do.
+
+The per-beat time shift and scaling of the published method are not
+implemented, nor is its subtraction of the f wave before the templates are
+averaged; the median across beats stands in for the latter.
+\code{cancel_method = "average_beat"} is the single-lead Slocum predecessor, kept
+as a comparison baseline.
 }
 
-
-At fibrillation rates the beat windows cover the whole record, so the
-all-lead fit -- which earlier versions used -- was discarding about half the
-atrial signal for a tenth less residual. \code{f_amplitude} was never affected,
-being measured in the TQ segments; \code{dominant_rate}, \code{organization_index} and
-\code{sample_entropy} were.
-
-Two parts of the published method are not implemented. It estimates a
-per-beat time shift and time scaling of the template as well, which is what
-the \emph{temporal} in its name refers to; the absence shows up as a larger
-\code{cancellation_residual} on records whose QRS width varies beat to beat. And
-it estimates the f-wave around each beat and subtracts it before the
-templates are averaged, so that less of it is built into them; here the
-median across beats is relied on for that. Use \link{f_wave_diagnostics} to check
-what the cancellation left behind.
-\subsection{What cancellation cannot separate}{
-
+\section{Flutter with fixed conduction}{
 A template built by stacking beats keeps whatever repeats at a fixed phase to
-the QRS. That is the ventricular complex, and it is also atrial activity in a
-rhythm whose AV conduction ratio is fixed -- typical atrial flutter. The
-method has no way to tell the two apart, so the flutter wave joins the
-template and is subtracted with the QRST.
+the QRS. That is the ventricular complex, and in a rhythm whose AV conduction
+ratio is fixed - typical atrial flutter - it is also the atrial wave. The
+method cannot tell them apart, so the flutter wave joins the template and is
+subtracted with the QRST.
 
-The size of the effect is not marginal. On a synthetic 12-lead record
-carrying a 5 Hz (300/min) flutter wave, the fraction of that wave surviving
-cancellation (median over leads) and the organisation index lead V1 then
-reports are:\tabular{llll}{
-   Ventricular response \tab Atrial cycles per RR \tab Surviving \tab Organisation index \cr
-   2:1, fixed \tab 2.00 \tab 8\% \tab 0.18 \cr
-   3:1, fixed \tab 3.00 \tab 23\% \tab 0.23 \cr
-   4:1, fixed \tab 4.00 \tab 24\% \tab 0.21 \cr
-   fixed, non-integer ratio \tab 2.50 \tab 88\% \tab 0.96 \cr
-   irregular (AF-like) \tab -- \tab 76\% \tab 0.80 \cr
+On a synthetic record carrying a 5 Hz flutter wave, the share surviving
+cancellation and the organisation index V1 then reports:\tabular{lll}{
+   Ventricular response \tab Surviving \tab Organisation index \cr
+   2:1, fixed \tab 8\% \tab 0.18 \cr
+   3:1, fixed \tab 23\% \tab 0.23 \cr
+   4:1, fixed \tab 24\% \tab 0.21 \cr
+   fixed, non-integer ratio \tab 88\% \tab 0.96 \cr
+   irregular (AF-like) \tab 76\% \tab 0.80 \cr
 }
 
 
-The uncancelled signal scores 0.94. So a flutter record conducting at a fixed
-ratio comes back with an organisation index in the range fibrillation
-occupies, and a dominant rate describing whatever survived rather than the
-flutter. \strong{A cohort compared on \code{organization_index} will not separate flutter
-from fibrillation, and the failure looks like a null result rather than an
-artefact.}
-
-Nothing in the fit reports this. The template models the beat \emph{better} for
-having absorbed the atrial wave, so \code{cancellation_residual} is small and
-reassuring. What does report it is the ventricular response being regular:
-\code{record$rr_regular} is \code{TRUE} when RR CV is below 0.05, and a warning is
-raised. It is deliberately not silenced by \code{rhythm = "flutter"}, since that is
-the case it exists for.
-
-There is no cancellation method here that avoids this -- \code{"average_beat"}
-shares the assumption. Where flutter is the question, read the atrial wave
-from a segment between QRS complexes rather than from a cancelled signal.
-}
+So a flutter record conducting at a fixed ratio returns an organisation index
+in the range fibrillation occupies, and a dominant rate describing whatever
+survived. Nothing in the fit reports it - the template models the beat better
+for having absorbed the atrial wave, so \code{cancellation_residual} is small.
+What reports it is \code{record$rr_regular}, \code{TRUE} when RR CV is below 0.05, and
+a warning is raised. Labelling a record \code{rhythm = "flutter"} does not silence
+it, since that is the case it exists for. \code{"average_beat"} shares the
+assumption, so no cancel method here avoids this; where flutter is the
+question, read the atrial wave from a segment between QRS complexes instead.
 }
 
 \section{Interpretation}{
-Every spectral feature is returned alongside \code{on_harmonic}. A contaminated
-dominant frequency is not noisy, it is precise and wrong, and it is highly
-reproducible because heart rate is highly reproducible within a patient.
-\code{dominant_rate} must not be used without conditioning on \code{on_harmonic}.
-
-Ten seconds is a short record for this measurement. Even with correct
-cancellation a material fraction of atrial fibrillation records will carry a
-contaminated rate.
-
 The output is meaningful only in atrial fibrillation or flutter. In sinus
 rhythm there is no fibrillatory wave to find, so the estimator returns
-whatever is largest in the band. When \code{rhythm} is not supplied, irregularity
-is inferred from the RR series and a warning is issued if the record does not
-look like atrial fibrillation.
+whatever is largest in the band; \code{record$af_like} says whether the RR series
+looked fibrillatory.
+
+Every spectral feature is returned alongside \code{on_harmonic}, which flags a
+dominant frequency sitting on a heart-rate harmonic. Ten seconds is a short
+record for this measurement. See \link{f_wave_diagnostics}.
 }
 
 \section{Guiding channel}{

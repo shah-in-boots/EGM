@@ -158,7 +158,6 @@ test_that("extract_f_waves returns features and diagnostics per lead", {
   mock_af <- read_wfdb("muse-af", system.file("extdata", package = "EGM"))
   result <- extract_f_waves(mock_af, verbose = FALSE)
 
-  expect_s3_class(result, "f_wave_analysis")
   expect_true(all(c("features", "record") %in% names(result)))
   expect_equal(nrow(result$features), length(names(mock_af$signal)) - 1L)
 
@@ -938,13 +937,9 @@ test_that("a regular rhythm is flagged and warned about", {
 
   sinus <- read_wfdb("muse-sinus", system.file("extdata", package = "EGM"))
 
-  # Sinus trips both gates: nothing fibrillatory to measure, and regular enough
-  # that cancellation would have taken it anyway
+  # Sinus is regular enough that cancellation would have taken the wave anyway
   expect_warning(
-    expect_warning(
-      res <- suppressMessages(extract_f_waves(sinus, verbose = TRUE)),
-      "does not look like atrial fibrillation"
-    ),
+    res <- suppressMessages(extract_f_waves(sinus, verbose = TRUE)),
     "ventricular response is regular"
   )
   expect_false(res$record$af_like)
@@ -984,8 +979,7 @@ test_that("a regular ventricular response warns about what cancellation takes", 
   sim <- simulate_flutter(rr_ms = 400)
   object <- as_simulated_ecg(sim, "flutter")
 
-  # `rhythm = "flutter"` settles the other warning, so this one stands alone -
-  # which is the behaviour under test: a label must not silence it
+  # A label must not silence it
   expect_warning(
     res <- suppressMessages(
       extract_f_waves(object, qrs_loc = sim$qrs_loc, rhythm = "flutter")
@@ -995,10 +989,9 @@ test_that("a regular ventricular response warns about what cancellation takes", 
   expect_true(res$record$rr_regular)
 })
 
-test_that("the rhythm warnings are not silenced by verbose = FALSE", {
-  # `verbose` reports progress. A batch run turns it off, and a batch run is
-  # where an unnoticed flutter or sinus record does the most damage, so the
-  # warnings have to survive it. They used to be raised inside `if (verbose)`.
+test_that("the flutter warning is not silenced by verbose = FALSE", {
+  # A batch run turns `verbose` off, and is where an unnoticed flutter record
+  # does the most damage.
   sim <- simulate_flutter(rr_ms = 400)
   object <- as_simulated_ecg(sim, "flutter")
 
@@ -1013,8 +1006,6 @@ test_that("the rhythm warnings are not silenced by verbose = FALSE", {
     }
   )
 
-  expect_true(any(grepl("does not look like atrial fibrillation", raised)))
-  # The regular-response warning is the one trap 5 rests on
   expect_true(any(grepl("ventricular response is regular", raised)))
 })
 
@@ -1120,9 +1111,7 @@ test_that("an annotation is demanded only where something will read it", {
   )))
 })
 
-test_that("printing a record too short to summarise does not error", {
-  # `rhythm_summary()` returns `af_like = NA` below three beats, and the print
-  # method branched on it directly
+test_that("a record too short to summarise returns NA rather than a number", {
   sim <- simulate_af()
   object <- as_simulated_ecg(sim)
   res <- suppressMessages(suppressWarnings(
@@ -1130,7 +1119,7 @@ test_that("printing a record too short to summarise does not error", {
   ))
 
   expect_true(is.na(res$record$af_like))
-  expect_output(print(res), "NOT AF-like")
+  expect_true(is.na(res$record$rr_regular))
 })
 
 # Entropy ----

@@ -43,6 +43,7 @@
 #' @seealso [get_windows()] to create one from an `EGM`, [window_dropped()] for
 #'   the candidates it did not return.
 #'
+#' @aliases windows
 #' @export
 new_windows <- function(
   x = list(),

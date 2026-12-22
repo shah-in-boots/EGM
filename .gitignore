@@ -50,3 +50,4 @@ inst/doc
 docs
 
 **/.quarto/
+tests/testthat/fort.*

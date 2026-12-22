@@ -2,6 +2,7 @@
 % Please edit documentation in R/windows-class.R
 \name{new_windows}
 \alias{new_windows}
+\alias{windows}
 \title{Create a \code{windows} object containing a collection of EGM windows}
 \usage{
 new_windows(

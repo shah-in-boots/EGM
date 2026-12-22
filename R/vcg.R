@@ -1,4 +1,11 @@
 # Vectorcardiography -----------------------------------------------------------
+#
+# The vectorcardiographic analysis in this file - the Kors reconstruction, the
+# loop tracing, and the geometric and global electric heterogeneity components
+# read off the loops - was authored by Darren Seaney (dseaney2@uic.edu) and
+# adapted here to the package's object model and windowing strategies. The
+# `@author` field on the `vcg()` topic carries that attribution into the
+# documentation; keep it there if these functions are moved or renamed.
 
 #' Kors regression transformation matrix
 #'
@@ -43,6 +50,7 @@
 "kors"
 
 #' Reconstruct a vectorcardiogram from the 12-lead ECG
+#'
 #'
 #' @description `vcg()` applies the [kors] transformation to the surface ECG and
 #'   cuts the result at the annotated wave boundaries, tracing the ventricular
@@ -118,50 +126,6 @@
 #' organised atrial rhythm; in atrial fibrillation the atrial signal is
 #' characterised by [extract_f_waves()] instead.
 #'
-#' @param object An [ECG]: a whole record, a single windowed beat, or a median
-#'   beat. An `EGM` is reduced to its surface leads first (see [as_ECG()]), which
-#'   is how a 12-lead record read straight off disk, or the surface leads of an
-#'   electrophysiology study, become usable. All eight leads of the [kors]
-#'   transformation must be present.
-#'
-#' @param method Which loop to trace. `"ventricular"` (default) cuts the QRS and
-#'   T waves and reports the global electric heterogeneity components alongside
-#'   the geometric ones; `"atrial"` cuts the P wave alone and reports the
-#'   geometric components only. Each needs the record's own delineation of the
-#'   waves it cuts.
-#'
-#' @param beats Which beats to trace when the object holds more than one.
-#'   `"median"` (default) reduces them with [median_window()] and returns a single
-#'   loop; `"all"` returns one loop per beat, preserving the beat-to-beat
-#'   variability a signal average is designed to remove (Tachmatzidis et al.
-#'   2022). An object that already holds one beat is unaffected by either.
-#'
-#' @param channel The lead whose annotations delineate the waves, given as a
-#'   channel number or name. Required when the annotations span more than one
-#'   channel, as they do when an annotator has been run per lead; see the
-#'   channels section.
-#'
-#' @param baseline Logical. If `TRUE` (default), each beat is referenced to its
-#'   own onset, taken as the median of the 10 ms following it. Orientation is
-#'   measured from the origin, so an offset baseline rotates every angle.
-#'
-#' @return A `list` of two `data.table`s:
-#'
-#'   \describe{
-#'     \item{`loop`}{The orthogonal signal, with columns `beat`, `sample`, `X`,
-#'       `Y` and `Z`, in the units of the source signal.}
-#'     \item{`components`}{One row per loop, as tabulated below.}
-#'   }
-#'
-#'   Azimuth is measured in the transverse plane from `+X` toward `+Z`, and
-#'   elevation out of that plane toward `+Y`, both in degrees.
-#'
-#'   Not every beat reaches the result, and [window_dropped()] reads back how
-#'   many did not and why: `incomplete_span`, beats too near an end of the record
-#'   for the fixed window to be cut, and `no_delineation`, beats the annotator
-#'   did not mark the wave in. Both are counted rather than announced, since the
-#'   first is unavoidable on a short strip and neither is visible from a
-#'   background worker.
 #'
 #' @section Components and their units:
 #'
@@ -227,6 +191,50 @@
 #'   hand, [extract_f_waves()] for the atrial signal when there is no P wave to
 #'   trace.
 #'
+#'
+#' @param object An [ECG]: a whole record, a single windowed beat, or a median
+#'   beat. An `EGM` is reduced to its surface leads first (see [as_ECG()]), which
+#'   is how a 12-lead record read straight off disk, or the surface leads of an
+#'   electrophysiology study, become usable. All eight leads of the [kors]
+#'   transformation must be present.
+#'
+#' @param method Which loop to trace. `"ventricular"` (default) cuts the QRS and
+#'   T waves and reports the global electric heterogeneity components alongside
+#'   the geometric ones; `"atrial"` cuts the P wave alone and reports the
+#'   geometric components only. Each needs the record's own delineation of the
+#'   waves it cuts.
+#'
+#' @param beats Which beats to trace when the object holds more than one.
+#'   `"median"` (default) reduces them with [median_window()] and returns a single
+#'   loop; `"all"` returns one loop per beat, preserving the beat-to-beat
+#'   variability a signal average is designed to remove (Tachmatzidis et al.
+#'   2022). An object that already holds one beat is unaffected by either.
+#'
+#' @param channel The lead whose annotations delineate the waves, given as a
+#'   channel number or name. Required when the annotations span more than one
+#'   channel, as they do when an annotator has been run per lead; see the
+#'   channels section.
+#'
+#' @param baseline Logical. If `TRUE` (default), each beat is referenced to its
+#'   own onset, taken as the median of the 10 ms following it. Orientation is
+#'   measured from the origin, so an offset baseline rotates every angle.
+#'
+#' @return A `list` of two `data.table`s:
+#'
+#'   - `loop` - the orthogonal signal, with columns `beat`, `sample`, `X`, `Y`
+#'     and `Z`, in the units of the source signal.
+#'   - `components` - one row per loop, as tabulated below.
+#'
+#'   Azimuth is measured in the transverse plane from `+X` toward `+Z`, and
+#'   elevation out of that plane toward `+Y`, both in degrees.
+#'
+#'   Not every beat reaches the result, and [window_dropped()] reads back how
+#'   many did not and why: `incomplete_span`, beats too near an end of the record
+#'   for the fixed window to be cut, and `no_delineation`, beats the annotator
+#'   did not mark the wave in. Both are counted rather than announced, since the
+#'   first is unavoidable on a short strip and neither is visible from a
+#'   background worker.
+#'
 #' @examples
 #' \dontrun{
 #' ecg <- read_wfdb("muse-sinus", system.file("extdata", package = "EGM"),
@@ -241,6 +249,9 @@
 #'   median_window(align_feature = "N", channel = 2) |>
 #'   vcg()
 #' }
+#' @author Darren Seaney \email{dseaney2@@uic.edu}, who wrote the
+#'   vectorcardiographic analysis this function and its internals are built
+#'   from.
 #'
 #' @name vcg
 #' @export

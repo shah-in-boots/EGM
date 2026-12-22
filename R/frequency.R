@@ -282,7 +282,7 @@ change_frequency <- function(
   # `EGM` inherits from list, so it has to be tested before the list branch
   if (is_EGM(x)) {
     from <- resolve_source_frequency(frequency_of(x), from)
-    return(resample_egm(x, ratio_of(from, to), to, method, anti_alias))
+    return(resample_EGM(x, ratio_of(from, to), to, method, anti_alias))
   }
 
   # `data.frame` is a list too, but is a table of samples rather than a
@@ -302,7 +302,7 @@ change_frequency <- function(
     ratio <- ratio_of(from, to)
     converted <- lapply(
       windows,
-      resample_egm,
+      resample_EGM,
       ratio = ratio,
       to = to,
       method = method,

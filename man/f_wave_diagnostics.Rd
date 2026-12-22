@@ -2,97 +2,61 @@
 % Please edit documentation in R/fwave.R
 \name{f_wave_diagnostics}
 \alias{f_wave_diagnostics}
-\title{Diagnostics returned with every fibrillatory estimate, and where they came from}
+\title{Diagnostics returned with every fibrillatory estimate}
 \description{
-Not a function. This documents the diagnostic fields that
-\code{\link[=extract_f_waves]{extract_f_waves()}} returns beside each spectral feature, why they must be
-read together with it, and -- for each output of the fibrillatory analysis
--- whether it is a published quantity, an adaptation of one, or specific to
-this package.
+Not a function. This documents the diagnostic fields
+\code{\link[=extract_f_waves]{extract_f_waves()}} returns beside each spectral feature, and where each
+output comes from.
 }
-\section{Where each output comes from}{
-A number with no citation should be assumed to be wrong until it has one, so
-the provenance is stated here rather than left to be inferred.
+\section{Provenance}{
+A number with no citation should be assumed wrong until it has one, so the
+provenance is stated rather than left to be inferred.
 
-\strong{Published, and computed as published.} \code{dominant_rate} is the atrial
-fibrillatory rate, reported in fibrillations per minute as the literature
-does and read from lead V1 by default as the literature does (Bollmann et
-al. 2006; An et al. 2024; Escribano et al. 2024). \code{f_amplitude_p2p} is
-fibrillatory wave amplitude, the measure behind the coarse-versus-fine
-distinction: Li et al. called atrial fibrillation coarse at a peak-to-peak
-amplitude of 1 mm or more in V1, and found left atrial appendage dysfunction
-and thrombus more common in those patients. \code{rr_cv} is the coefficient of
-variation of the RR interval, which Tateno and Glass used to detect atrial
-fibrillation at 86.6\% sensitivity and 84.3\% specificity.
+\strong{Published, and computed as published.} \code{dominant_rate}, the atrial
+fibrillatory rate in fibrillations per minute, read from V1 (Bollmann et al.
+2006; An et al. 2024). \code{f_amplitude_p2p}, the measure behind the
+coarse-versus-fine distinction (Li et al. 1995). \code{rr_cv}, the RR coefficient
+of variation (Tateno and Glass 2001).
 
-\strong{Adapted from a published quantity.} \code{sample_entropy} is Richman and
-Moorman's statistic with the embedding dimension, tolerance and sampling
-rate that Alcaraz et al. tuned for atrial fibrillation -- but they tuned
-them on the \emph{main atrial wave}, lead V1's atrial signal narrowed to a band
-around its dominant frequency, and by default it is computed here on the
-broadband cancelled signal, which reads higher (0.16 against 0.12 on
-\code{muse-af} V1). \code{entropy_input = "main_atrial_wave"} computes it on that wave
-through the 3 Hz band they selected, and with \code{entropy_tolerance = 0.25} on
-their exact parameter set. \code{f_ratio} is the
-Alcaraz-Rieta group's normalised f-wave amplitude, the RMS f-wave amplitude
-over the R-peak magnitude, with the peak-to-peak QRS excursion as the
-denominator and as a fraction rather than a percentage, so proportional to
-theirs and not equal. \code{organization_index} follows Everett's definition and
-An's surface implementation but is not on their scale; see
-\code{\link[=calculate_organization_index]{calculate_organization_index()}}. \code{cancellation_residual} is a variant of the
-published ventricular residue index, on a different normalisation.
+\strong{Adapted from a published quantity.} \code{sample_entropy} uses the parameters
+Alcaraz et al. tuned, but by default on the broadband cancelled signal rather
+than on the main atrial wave they tuned them on, and reads higher for it.
+\code{f_ratio} is their normalised f-wave amplitude with a different denominator,
+so proportional and not equal. \code{organization_index} follows Everett's
+definition but is not on its scale; see \code{\link[=calculate_organization_index]{calculate_organization_index()}}.
+\code{cancellation_residual} is a variant of the published ventricular residue
+index on a different normalisation.
 
-\strong{Specific to this package, with no published definition.}
-\code{harmonic_overlap} and \code{on_harmonic}, described below.
+\strong{Specific to this package.} \code{harmonic_overlap} and \code{on_harmonic}.
 
 \strong{Package operating points, not published cut-points.} \code{af_like} fires at an
 RR coefficient of variation of 0.12 with a normalised RMSSD of 0.10, and
-\code{rr_regular} below 0.05. The indices are the published ones; these three
-thresholds were chosen here, and exist to decide whether to warn rather than
-to diagnose anything.
+\code{rr_regular} below 0.05.
 }
 
-\section{The diagnostic fields}{
-\describe{
-\item{\code{harmonic_overlap}}{How many fibrillatory cycles fit into one average
-heartbeat: the dominant frequency divided by the heart rate, both in Hz.
-Ventricular energy that cancellation failed to remove sits on integer
-multiples of the heart rate, so a contaminated peak makes this a whole
-number. \strong{This is not a published quantity.} The concern behind it is
-established -- Ng and Goldberger set out how a dominant frequency can
-report ventricular residual rather than atrial activity -- but no paper
-defines this ratio, and the name should not be read as naming something
-from the literature. It was called \code{harmonic_index} in an earlier version,
-which implied more than it should have.}
-\item{\code{on_harmonic}}{\code{TRUE} when \code{harmonic_overlap} is within \code{tol} of an
-integer. \strong{\code{dominant_rate} must not be used without conditioning on
-this.} A contaminated estimate is precise, wrong, and highly
-reproducible, because heart rate is highly reproducible within a patient.
-Validating the feature by test-retest reliability will therefore select
-the artifact. It is a sensitive screen rather than a specific test: the
-overlap of an honest peak is a ratio of two unrelated numbers, so with
-integers spaced one apart a tolerance of 0.15 lands on one about three
-times in ten by arithmetic alone, and excluding every flagged record
-discards roughly a third of the good ones with the bad. Read it beside
-\code{cancellation_residual}; a flagged record with a small residual is
-probably a coincidence.}
-\item{\code{cancellation_residual}}{Residual energy in a window around each QRS
-as a fraction of that window's energy before cancellation. Model-free, so
-it is independent of any assumption about the atrial spectrum. It reports
-what cancellation \emph{failed} to remove, never what it removed and should not
-have; see \code{rr_regular} for that.}
-\item{\code{rr_regular}}{\code{TRUE} when the ventricular response is regular (RR CV
-below 0.05). Cancellation subtracts whatever repeats at a fixed phase to
-the QRS, so on a regular rhythm it takes the atrial signal with it -
-flutter conducting at a fixed ratio loses most of its wave, and its
-\code{organization_index} collapses into the range fibrillation occupies.
-\code{cancellation_residual} is \emph{small} when this happens, because the template
-fits better for having absorbed the atrial wave, so this is the only field
-that reports it. See the cancellation section of \code{\link[=extract_f_waves]{extract_f_waves()}}.}
-\item{\code{tq_fraction}}{Share of the record that was electrically silent and
-therefore usable for amplitude measurement.}
-\item{\code{n_beats_cancelled}, \code{n_beats_skipped}, \code{n_beats_aberrant}}{How much
-of the record was actually processed.}
+\section{The fields}{
+\itemize{
+\item \code{harmonic_overlap} - how many fibrillatory cycles fit into one average
+heartbeat, the dominant frequency over the heart rate. Residual ventricular
+energy sits on multiples of the heart rate, so a contaminated peak makes
+this a whole number.
+\item \code{on_harmonic} - \code{TRUE} when \code{harmonic_overlap} is within \code{tol} of an
+integer. A sensitive screen and not a specific test: an honest peak lands
+on an integer about three times in ten by arithmetic alone, so excluding
+every flagged record discards roughly a third of the good ones. Read it
+beside \code{cancellation_residual}, which says whether there was residual for
+the peak to have come from.
+\item \code{cancellation_residual} - residual energy in a window around each QRS as a
+fraction of that window's energy before cancellation. It reports what
+cancellation failed to remove, never what it removed and should not have.
+\item \code{rr_regular} - \code{TRUE} when the ventricular response is regular. Flutter
+conducting at a fixed ratio has its wave absorbed into the cancellation
+template, and this is the only field that reports it; see the flutter
+section of \code{\link[=extract_f_waves]{extract_f_waves()}}.
+\item \code{tq_fraction} - share of the record electrically silent and so usable for
+amplitude measurement.
+\item \code{n_beats_cancelled}, \code{n_beats_skipped}, \code{n_beats_aberrant} - how much of the
+record was actually processed.
 }
 }
 
