@@ -29,33 +29,30 @@ The Pan-Tompkins algorithm is a widely-used method for QRS detection
 in ECG signals. This implementation follows these steps:
 \enumerate{
 \item Bandpass filtering (5-15 Hz) to reduce noise and emphasize QRS complexes
-\item Differentiation to highlight the steep slopes of QRS complexes 3. Squaring
-to amplify high-frequency components 4. Moving window integration to consider
-the overall QRS morphology 5. Adaptive thresholding to identify peaks 6.
-Application of a refractory period to prevent multiple detections of the same
-QRS complex
+\item Differentiation to highlight the steep slopes of QRS complexes
+\item Squaring to amplify high-frequency components
+\item Moving window integration to consider the overall QRS morphology
+\item Thresholding at the mean plus half a standard deviation of the integrated
+signal to identify peaks
+\item Application of a refractory period to prevent multiple detections of the
+same QRS complex
 }
 
-The function is designed to work with single-lead ECG signals, typically
-sampled at 250-1000 Hz.
+The threshold is a single static one over the whole record, not the pair of
+adaptive signal and noise thresholds with searchback that Pan and Tompkins
+describe. That is enough on a clean ten-second strip and will drop beats on a
+record whose amplitude drifts.
+
+Positions are reported at the peak of the integration window, which lags the
+true R peak by roughly half the integration width. \code{\link[=extract_f_waves]{extract_f_waves()}}
+refines them against the signal before use, and anything else that needs beat
+alignment should do the same.
 }
 \examples{
 \dontrun{
-# Load ECG data
-ecg_data <- read_muse(system.file("extdata", "muse-sinus.xml", package = "EGM"))
-
-# Extract lead II signal
-signal <- ecg_data$signal$II
-
-# Get sampling frequency from header
+ecg_data <- read_wfdb("muse-af", system.file("extdata", package = "EGM"))
 freq <- attributes(ecg_data$header)$record_line$frequency
-
-# Detect QRS complexes
-qrs_locations <- detect_QRS(signal, freq)
-
-# Plot ECG with detected QRS complexes
-plot(signal, type = "l", xlab = "Sample", ylab = "Amplitude")
-points(qrs_locations, signal[qrs_locations], col = "red", pch = 19)
+qrs_locations <- detect_QRS(ecg_data$signal$II, freq)
 }
 
 }

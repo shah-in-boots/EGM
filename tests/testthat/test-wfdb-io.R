@@ -1,52 +1,14 @@
-# Writing WFDB records ----
+# Helpers -----------------------------------------------------------------
 
-test_that('can convert bard to wfdb with wrsamp', {
+skip_if_no_rdann <- function() {
+  skip_on_cran()
   skip_on_ci()
+  if (Sys.which("rdann") == "") {
+    skip("rdann is not available")
+  }
+}
 
-  # Convert a bard text file into a WFDB compatible format
-  wd <- getwd()
-
-  file <- test_path('bard-egm.txt')
-  bard <- read_bard(file)
-  write_wfdb(
-    data = bard,
-    record = 'bard-egm',
-    record_dir = test_path()
-  )
-
-  expect_true(file.exists(file.path(test_path(), 'bard-egm.hea')))
-  expect_true(file.exists(file.path(test_path(), 'bard-egm.dat')))
-  expect_equal(wd, getwd())
-})
-
-test_that('R data objects can be converted or written to WFDB format', {
-  skip_on_ci()
-
-  file <- test_path('bard-egm.txt')
-  sig <- read_bard_signal(file)
-  hea <- read_bard_header(file)
-  rec <- attributes(hea)$record_line
-  data <- egm(sig, hea)
-
-  write_wfdb(
-    data = data,
-    record = 'bard-egm',
-    record_dir = test_path()
-  )
-
-  headerFile <- readLines(test_path('bard-egm.hea'))
-  expect_gt(length(headerFile), 14)
-  expect_output(print(headerFile[1]), 'egm 14')
-
-  file <- system.file('extdata', 'muse-sinus.xml', package = 'EGM')
-  ecg <- read_muse(file)
-
-  write_wfdb(
-    data = ecg,
-    record = 'ecg',
-    record_dir = test_path()
-  )
-})
+# Writing WFDB records -----------------------------------------------------
 
 test_that('write_wfdb honours explicit headers and preserves integer storage', {
   skip_if_not_installed('withr')
@@ -60,7 +22,7 @@ test_that('write_wfdb honours explicit headers and preserves integer storage', {
     storage_format = 16L,
     label = 'BASE'
   )
-  egm_obj <- egm(sig, default_header)
+  EGM_obj <- EGM(sig, default_header)
 
   override_header <- header_table(
     record_name = 'override',
@@ -106,7 +68,7 @@ test_that('write_wfdb honours explicit headers and preserves integer storage', {
       },
       {
         write_wfdb(
-          egm_obj,
+          EGM_obj,
           record = 'custom',
           record_dir = tmp,
           header = override_header
@@ -124,157 +86,11 @@ test_that('write_wfdb honours explicit headers and preserves integer storage', {
   )
 })
 
-# Reading WFDB records ----
-
-test_that('rdsamp can read in WFDB formatted files for signal data', {
-  skip_on_ci()
-
-  # Reads in EGM data (which is an EP study)
-  x <- read_signal(
-    record = 'egm',
-    record_dir = test_path(),
-    begin = 0L,
-    units = 'digital'
-  )
-
-  expect_s3_class(x, 'data.frame')
-
-  # Reads in ECG data
-  y <- read_signal(
-    record = 'ecg',
-    record_dir = test_path(),
-    begin = 0,
-    units = 'digital'
-  )
-
-  expect_s3_class(y, 'data.frame')
-
-  # Read in a ECG file from PhysioNet
-  z <- read_signal(
-    record = '300',
-    record_dir = test_path(),
-    begin = 20
-  )
-
-  expect_s3_class(z, 'signal_table')
-})
-
-test_that('internals of `read_header()` can create `header_table` from bard data', {
-  fp <- test_path("egm.hea")
-
-  record_line <- readLines(con = fp, n = 1)
-  record_items <-
-    record_line |>
-    strsplit('\ ') |>
-    unlist()
-
-  record_name <- as.character(record_items[1])
-  number_of_channels <- as.integer(record_items[2])
-  frequency <- as.integer(record_items[3])
-  samples <- as.integer(record_items[4])
-  start_time <- parse_date_and_time(record_line)
-
-  # Number of columns is important here
-  sig_data <-
-    data.table::fread(
-      file = fp,
-      skip = 1, # Skip head line
-      nrows = number_of_channels
-    ) # Read in channel data
-
-  # ADC gain is in multiple parts that need to be split
-  # Units will come after a forward slash `/`
-  # Baseline value will be within parenthesis
-  adc <- sig_data[[3]]
-  ADC_gain <- stringr::str_extract(adc, '\\d+([.]\\d+)?')
-  ADC_baseline <- stringr::str_extract(adc, "\\((\\d+)\\)", group = 1)
-  ADC_baseline <-
-    ifelse(is.na(ADC_baseline), formals(header_table)$ADC_zero, ADC_baseline)
-  ADC_units <- stringr::str_extract(adc, "/([:alpha:]+)", group = 1)
-  ADC_units <-
-    ifelse(is.na(ADC_units), formals(header_table)$ADC_units, ADC_units)
-
-  h <- header_table(
-    record_name = record_name,
-    number_of_channels = number_of_channels,
-    frequency = frequency,
-    samples = samples,
-    start_time = start_time,
-    file_name = sig_data[[1]],
-    storage_format = sig_data[[2]],
-    ADC_gain = ADC_gain,
-    ADC_baseline = ADC_baseline,
-    ADC_units = ADC_units,
-    ADC_resolution = sig_data[[4]],
-    ADC_zero = sig_data[[5]],
-    initial_value = sig_data[[6]],
-    checksum = sig_data[[7]],
-    blocksize = sig_data[[8]],
-    label = sig_data[[9]]
-  )
-
-  expect_s3_class(h, 'header_table')
-  expect_equal(nrow(h), 14)
-})
-
-test_that('can read in WFDB file into `egm` directly', {
-  skip_on_ci()
-
-  # Basics
-  record = 'ecg'
-  record_dir = test_path()
-  annotator = 'ecgpuwave'
-  begin = 0
-  end = NA_integer_
-  interval = NA_integer_
-  units = "digital"
-  channels = character()
-
-  x <- read_wfdb(
-    record = record,
-    record_dir = record_dir,
-    annotator = annotator,
-    begin = begin,
-    end = end,
-    interval = interval,
-    units = units,
-    channels = channels
-  )
-
-  expect_s3_class(x, 'egm')
-
-  # From the stored package data
-
-  rec <- 'muse-sinus'
-  dir <- system.file('extdata', 'muse-sinus.dat', package = 'EGM')
-  ecg <- read_wfdb(rec, fs::path_dir(dir))
-})
-
-test_that('can read in MUSE ECG header', {
-  skip_on_ci()
-
-  # Simple header
-  hea <- read_header("ecg", record_dir = test_path())
-  expect_equal(unique(hea$file_name), "ecg.dat")
-
-  # Complex header
-  fp <- system.file("extdata", "muse-sinus.hea", package = "EGM")
-  hea <- read_header(
-    record = fs::path_file(fp) |>
-      fs::path_ext_remove(),
-    record_dir = fs::path_dir(fp)
-  )
-
-  header <- readLines(fp)
-  expect_equal(hea$color, unlist(strsplit(header[16], " "))[-c(1:2)])
-})
-
-
-# Specific testing for native features ----
+# Reading WFDB records -----------------------------------------------------
 
 test_that("native header reader parses WFDB headers", {
   fp <- system.file("extdata", "muse-sinus.hea", package = "EGM")
-  dir <- fs::path_dir(fp)
+  dir <- dirname(fp)
   header <- read_header("muse-sinus", dir)
 
   expect_s3_class(header, "header_table")
@@ -285,7 +101,7 @@ test_that("native header reader parses WFDB headers", {
 
 test_that("native signal reader returns a signal_table", {
   fp <- system.file("extdata", "muse-sinus.dat", package = "EGM")
-  dir <- fs::path_dir(fp)
+  dir <- dirname(fp)
   header <- read_header("muse-sinus", dir)
   signal <- read_signal("muse-sinus", dir, header = header)
 
@@ -294,32 +110,129 @@ test_that("native signal reader returns a signal_table", {
   expect_equal(nrow(signal), attr(header, "record_line")$samples)
 })
 
-test_that("native reader returns an egm object", {
-  fp <- system.file("extdata", "muse-sinus.dat", package = "EGM")
-  dir <- fs::path_dir(fp)
-  egm_obj <- read_wfdb("muse-sinus", dir)
+test_that("signal windows use clock times and duration intervals", {
+  data_dir <- testthat::test_path()
+  header <- read_header("ecg", record_dir = data_dir)
+  full <- read_signal("ecg", record_dir = data_dir, header = header)
 
-  expect_s3_class(egm_obj, "egm")
-  expect_s3_class(egm_obj$signal, "signal_table")
-  expect_s3_class(egm_obj$header, "header_table")
+  by_character <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = "00:00:00.020",
+    end = "00:00:00.030"
+  )
+  expect_identical(by_character$sample, 10:14)
+  expect_equal(by_character[[2]], full[[2]][11:15])
+
+  by_elapsed_time <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = as.difftime(0.02, units = "secs"),
+    end = as.difftime(0.03, units = "secs")
+  )
+  expect_identical(by_elapsed_time$sample, 10:14)
+  expect_equal(by_elapsed_time[[2]], by_character[[2]])
+
+  by_duration <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = as.difftime(0.02, units = "secs"),
+    interval = "10 ms"
+  )
+  expect_identical(by_duration$sample, 10:14)
+
+  start_time <- attr(header, "record_line")$start_time
+  by_clock <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = start_time + 0.02,
+    end = start_time + 0.03
+  )
+  expect_identical(by_clock$sample, 10:14)
+
+  numeric_interval <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = as.difftime(1, units = "secs"),
+    interval = 1
+  )
+  expect_identical(numeric_interval$sample, 500:999)
+
+  clamped <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = "00:00:09.990",
+    interval = "30s"
+  )
+  expect_identical(clamped$sample, 4995:4999)
+
+  empty <- read_signal(
+    "ecg",
+    record_dir = data_dir,
+    header = header,
+    begin = "00:00:00",
+    end = "00:00:00"
+  )
+  expect_equal(nrow(empty), 0L)
+})
+
+test_that("native reader returns an EGM object", {
+  fp <- system.file("extdata", "muse-sinus.dat", package = "EGM")
+  dir <- dirname(fp)
+  EGM_obj <- read_wfdb("muse-sinus", dir)
+
+  expect_s3_class(EGM_obj, "EGM")
+  expect_s3_class(EGM_obj$signal, "signal_table")
+  expect_s3_class(EGM_obj$header, "header_table")
 })
 
 test_that("native writer produces WFDB files", {
   skip_if_not_installed("withr")
 
   fp <- system.file("extdata", "muse-sinus.dat", package = "EGM")
-  dir <- fs::path_dir(fp)
-  egm_obj <- read_wfdb("muse-sinus", dir)
+  dir <- dirname(fp)
+  EGM_obj <- read_wfdb("muse-sinus", dir)
 
   tmp <- withr::local_tempdir()
-  write_wfdb(egm_obj, record = "native-test", record_dir = tmp)
+  write_wfdb(EGM_obj, record = "native-test", record_dir = tmp)
 
-  expect_true(fs::file_exists(fs::path(tmp, "native-test.dat")))
-  expect_true(fs::file_exists(fs::path(tmp, "native-test.hea")))
+  expect_true(file.exists(file.path(tmp, "native-test.dat")))
+  expect_true(file.exists(file.path(tmp, "native-test.hea")))
 
   roundtrip <- read_wfdb("native-test", tmp)
-  expect_equal(nrow(roundtrip$signal), nrow(egm_obj$signal))
-  expect_equal(ncol(roundtrip$signal), ncol(egm_obj$signal))
+  expect_equal(nrow(roundtrip$signal), nrow(EGM_obj$signal))
+  expect_equal(ncol(roundtrip$signal), ncol(EGM_obj$signal))
+})
+
+test_that("writer rejects sample indices that do not match WFDB row order", {
+  signal <- signal_table(data.table::data.table(
+    sample = c(0L, 2L),
+    I = c(1L, 2L)
+  ))
+  header <- header_table(
+    record_name = "gapped",
+    number_of_channels = 1L,
+    frequency = 250,
+    samples = 2L,
+    storage_format = 16L,
+    label = "I"
+  )
+
+  expect_error(
+    write_wfdb(
+      signal,
+      record = "gapped",
+      record_dir = withr::local_tempdir(),
+      header = header
+    ),
+    "contiguous zero-based indices"
+  )
 })
 
 test_that("format 212 records roundtrip correctly", {
@@ -352,7 +265,173 @@ test_that("format 212 records roundtrip correctly", {
   expect_equal(roundtrip$signal$II, signal$II)
 })
 
-test_that("mixed storage formats are supported", {
+test_that("format 212 supports one signal and an odd sample count", {
+  skip_if_not_installed("withr")
+
+  header <- header_table(
+    record_name = "single212",
+    number_of_channels = 1L,
+    frequency = 360,
+    samples = 5L,
+    storage_format = 212L,
+    label = "MLII"
+  )
+  signal <- signal_table(data.table::data.table(
+    sample = 0:4,
+    MLII = c(-2048L, -1L, 0L, 1L, 2047L)
+  ))
+
+  tmp <- withr::local_tempdir()
+  write_wfdb(signal, "single212", tmp, header)
+  roundtrip <- read_signal("single212", tmp)
+
+  expect_equal(roundtrip$MLII, signal$MLII)
+  expect_equal(file.size(file.path(tmp, "single212.dat")), 9)
+})
+
+test_that("formats 61 and 160 roundtrip with C byte ordering", {
+  skip_if_not_installed("withr")
+
+  values <- c(-32768L, -100L, 0L, 100L, 32767L)
+  for (format in c(61L, 160L)) {
+    record <- paste0("format", format)
+    header <- header_table(
+      record_name = record,
+      number_of_channels = 1L,
+      frequency = 250,
+      samples = length(values),
+      storage_format = format,
+      label = "VALUE"
+    )
+    signal <- signal_table(data.table::data.table(
+      sample = seq_along(values) - 1L,
+      VALUE = values
+    ))
+
+    tmp <- withr::local_tempdir()
+    write_wfdb(signal, record, tmp, header)
+    expect_equal(read_signal(record, tmp)$VALUE, values)
+  }
+})
+
+test_that("format 8 uses the header initial value exactly once", {
+  skip_if_not_installed("withr")
+
+  signal <- signal_table(data.table::data.table(
+    sample = 0:5,
+    DIFF = c(50L, 55L, 45L, 60L, 61L, 40L)
+  ))
+  header <- header_table(
+    record_name = "diff8",
+    number_of_channels = 1L,
+    frequency = 250,
+    samples = nrow(signal),
+    storage_format = 8L,
+    label = "DIFF"
+  )
+
+  tmp <- withr::local_tempdir()
+  write_wfdb(signal, record = "diff8", record_dir = tmp, header = header)
+
+  roundtrip <- read_wfdb("diff8", tmp)
+  expect_equal(roundtrip$signal$DIFF, signal$DIFF)
+  expect_equal(roundtrip$header$initial_value, signal$DIFF[[1]])
+})
+
+test_that("writer computes C-compatible signal checksums", {
+  skip_if_not_installed("withr")
+
+  signal <- signal_table(data.table::data.table(
+    sample = 0:3,
+    I = c(32767L, 2L, -3L, -32768L),
+    II = c(-100L, 50L, 25L, 10L)
+  ))
+  header <- header_table(
+    record_name = "checksum",
+    number_of_channels = 2L,
+    frequency = 250,
+    samples = nrow(signal),
+    storage_format = c(16L, 16L),
+    checksum = c(123L, 456L),
+    label = c("I", "II")
+  )
+
+  tmp <- withr::local_tempdir()
+  write_wfdb(signal, record = "checksum", record_dir = tmp, header = header)
+  written_header <- read_header("checksum", tmp)
+
+  signed_checksum <- function(x) {
+    value <- sum(as.double(x)) %% 65536
+    if (value >= 32768) value <- value - 65536
+    as.integer(value)
+  }
+  expect_equal(
+    written_header$checksum,
+    c(signed_checksum(signal$I), signed_checksum(signal$II))
+  )
+})
+
+test_that("header reader preserves nonstandard signal file names and defaults", {
+  skip_if_not_installed("withr")
+
+  tmp <- withr::local_tempdir()
+  writeLines(
+    c(
+      "# provenance before record",
+      "custom 1",
+      "samples.bin 16 200 12 0 7 5 0 Mixed Case Lead"
+    ),
+    file.path(tmp, "custom.hea")
+  )
+  writeBin(as.integer(c(7L, -2L)), file.path(tmp, "samples.bin"),
+    size = 2L, endian = "little"
+  )
+
+  header <- read_header("custom", tmp)
+  signal <- read_signal("custom", tmp, header = header)
+
+  expect_equal(header$file_name, "samples.bin")
+  expect_equal(attr(header, "record_line")$frequency, 250)
+  expect_equal(header$ADC_gain, 200)
+  expect_equal(header$ADC_baseline, 0L)
+  expect_equal(header$label, "Mixed Case Lead")
+  expect_equal(attr(header, "info_strings")$provenance, c("before", "record"))
+  expect_equal(signal[[2]], c(7, -2))
+})
+
+test_that("signal reader honours absolute file names in headers", {
+  skip_if_not_installed("withr")
+
+  tmp <- withr::local_tempdir()
+  signal_path <- file.path(tmp, "absolute.bin")
+  writeBin(as.integer(c(11L, -4L)), signal_path,
+    size = 2L, endian = "little"
+  )
+  writeLines(
+    c("absolute 1 250 2", paste(signal_path, "16")),
+    file.path(tmp, "absolute.hea")
+  )
+
+  signal <- read_signal("absolute", tmp)
+  expect_equal(signal[[2]], c(11, -4))
+})
+
+test_that("unsupported header format modifiers fail instead of misdecoding", {
+  skip_if_not_installed("withr")
+
+  tmp <- withr::local_tempdir()
+  writeLines(
+    c("modified 1 250 2", "modified.dat 16x2:1+8"),
+    file.path(tmp, "modified.hea")
+  )
+
+  expect_error(
+    read_header("modified", tmp),
+    "format modifiers are not currently supported"
+  )
+})
+
+test_that("mixed storage formats in one signal group are rejected", {
   skip_if_not_installed("withr")
 
   header <- header_table(
@@ -374,17 +453,13 @@ test_that("mixed storage formats are supported", {
   ))
 
   tmp <- withr::local_tempdir()
-  write_wfdb(signal, record = "mixed", record_dir = tmp, header = header)
-
-  roundtrip <- read_signal("mixed", tmp, units = "digital")
-  expect_equal(roundtrip$sample, signal$sample)
-  expect_equal(roundtrip$CH24, signal$CH24)
-  expect_equal(roundtrip$CH32, signal$CH32)
+  expect_error(
+    write_wfdb(signal, record = "mixed", record_dir = tmp, header = header),
+    "same storage format"
+  )
 })
 
-
-# Native annotation ----
-# Tests for native WFDB annotation readers and writers
+# Native annotation ---------------------------------------------------------
 
 test_that("read_annotation parses annotations", {
   data_dir <- testthat::test_path()
@@ -396,7 +471,6 @@ test_that("read_annotation parses annotations", {
     header = header
   )
 
-  # Should be similar even if header is not given
   ann2 <- read_annotation(
     record = "ecg",
     annotator = "ecgpuwave",
@@ -404,7 +478,6 @@ test_that("read_annotation parses annotations", {
   )
 
   expect_equal(ann, ann2)
-
   expect_s3_class(ann, "annotation_table")
   expect_gt(nrow(ann), 0)
   expect_true(all(
@@ -424,20 +497,46 @@ test_that("read_annotation respects begin and end windows", {
     record = "ecg",
     annotator = "ecgpuwave",
     record_dir = data_dir,
-    begin = 0.25,
-    end = 0.75,
+    begin = "00:00:00.250",
+    end = "00:00:00.750",
     header = header
   )
 
   if (nrow(ann_window) > 0) {
-    expect_true(min(ann_window$sample) >= floor(0.25 * frequency))
-    expect_true(max(ann_window$sample) <= ceiling(0.75 * frequency))
+    expect_true(min(ann_window$sample) >= ceiling(0.25 * frequency))
+    expect_true(max(ann_window$sample) < ceiling(0.75 * frequency))
   } else {
     succeed()
   }
+
+  ann_clock <- read_annotation(
+    record = "ecg",
+    annotator = "ecgpuwave",
+    record_dir = data_dir,
+    begin = "00:00:00.710",
+    end = "00:00:00.850",
+    header = header
+  )
+  expect_identical(ann_clock$sample, c(355L, 374L, 406L))
+})
+
+test_that("read_wfdb applies the same sample window to annotations", {
+  data_dir <- testthat::test_path()
+  record <- read_wfdb(
+    record = "ecg",
+    record_dir = data_dir,
+    annotator = "ecgpuwave",
+    begin = "00:00:00.710",
+    end = "00:00:00.850"
+  )
+
+  expect_identical(record$signal$sample, 355:424)
+  expect_identical(record$annotation$ecgpuwave$sample, c(355L, 374L, 406L))
 })
 
 test_that("write_annotation produces round-trip compatible files", {
+  skip_if_not_installed("withr")
+
   data_dir <- testthat::test_path()
   header <- read_header("ecg", record_dir = data_dir)
   ann <- read_annotation(
@@ -463,50 +562,96 @@ test_that("write_annotation produces round-trip compatible files", {
   )
 
   expect_equal(ann_roundtrip, ann)
-  expect_equal(ann_roundtrip$sample, ann$sample)
-  expect_equal(ann_roundtrip$type, ann$type)
-  expect_equal(ann_roundtrip$subtype, ann$subtype)
-  expect_equal(ann_roundtrip$channel, ann$channel)
-  expect_equal(ann_roundtrip$number, ann$number)
 })
 
-# Digital/Physical Units and Baseline Handling ----
+test_that("write_annotation emits rdann-compatible modifier records", {
+  skip_if_not_installed("withr")
+  skip_if_no_rdann()
+
+  tmp_dir <- withr::local_tempdir()
+
+  signal <- signal_table(data.table::data.table(
+    sample = 0:499,
+    II = as.integer(rep(0, 500))
+  ))
+  header <- header_table(
+    record_name = "toy",
+    number_of_channels = 1L,
+    frequency = 360,
+    samples = nrow(signal),
+    storage_format = 16L,
+    ADC_gain = 200,
+    ADC_baseline = 0L,
+    ADC_units = "mV",
+    label = "II"
+  )
+  write_wfdb(signal, record = "toy", record_dir = tmp_dir, header = header)
+
+  ann <- annotation_table(
+    annotator = "ecgpuwave",
+    time = c("00:00:00.278", "00:00:00.556", "00:00:00.833", "00:00:01.111"),
+    sample = c(100L, 200L, 300L, 400L),
+    type = c("N", "N", "N", "N"),
+    subtype = c(-1L, 0L, 0L, 0L),
+    channel = c(2L, 2L, 0L, 0L),
+    number = c(-7L, -7L, 0L, 0L),
+    aux = c("", "", "", "")
+  )
+  write_annotation(
+    data = ann,
+    annotator = "ecgpuwave",
+    record = "toy",
+    record_dir = tmp_dir
+  )
+
+  rdann_output <- withr::with_dir(
+    tmp_dir,
+    system2(
+      "rdann",
+      c("-e", "-r", "toy", "-a", "ecgpuwave"),
+      stdout = TRUE
+    )
+  )
+  tokens <- strsplit(trimws(rdann_output), "[[:space:]]+")
+
+  parsed <- data.table::data.table(
+    sample = as.integer(vapply(tokens, `[[`, character(1), 2)),
+    type = vapply(tokens, `[[`, character(1), 3),
+    subtype = as.integer(vapply(tokens, `[[`, character(1), 4)),
+    channel = as.integer(vapply(tokens, `[[`, character(1), 5)),
+    number = as.integer(vapply(tokens, `[[`, character(1), 6))
+  )
+
+  expect_equal(nrow(parsed), 4L)
+  expect_equal(parsed$sample, c(100L, 200L, 300L, 400L))
+  expect_equal(parsed$type, rep("N", 4L))
+  expect_equal(parsed$subtype, c(-1L, 0L, 0L, 0L))
+  expect_equal(parsed$channel, c(2L, 2L, 0L, 0L))
+  expect_equal(parsed$number, c(-7L, -7L, 0L, 0L))
+
+  roundtrip <- read_annotation(
+    record = "toy",
+    annotator = "ecgpuwave",
+    record_dir = tmp_dir
+  )
+  expect_equal(as.integer(roundtrip$subtype), ann$subtype)
+  expect_equal(roundtrip$channel, ann$channel)
+  expect_equal(roundtrip$number, ann$number)
+})
+
+# Digital/Physical Units and Baseline Handling -----------------------------
 
 test_that('digital units preserve raw ADC values with non-zero baseline', {
   skip_if_not_installed('withr')
 
   tmp_dir <- withr::local_tempdir()
 
-  # Create signal with known ADC values
   signal <- signal_table(data.table::data.table(
     sample = 0:9,
-    I = as.integer(c(
-      1024,
-      1124,
-      1224,
-      1324,
-      1424,
-      1524,
-      1624,
-      1724,
-      1824,
-      1924
-    )),
-    II = as.integer(c(
-      2048,
-      2148,
-      2248,
-      2348,
-      2448,
-      2548,
-      2648,
-      2748,
-      2848,
-      2948
-    ))
+    I = as.integer(c(1024, 1124, 1224, 1324, 1424, 1524, 1624, 1724, 1824, 1924)),
+    II = as.integer(c(2048, 2148, 2248, 2348, 2448, 2548, 2648, 2748, 2848, 2948))
   ))
 
-  # Create header with non-zero baseline
   header <- header_table(
     record_name = 'baseline-test',
     number_of_channels = 2L,
@@ -514,133 +659,29 @@ test_that('digital units preserve raw ADC values with non-zero baseline', {
     samples = nrow(signal),
     storage_format = c(16L, 16L),
     ADC_gain = c(200, 200),
-    ADC_baseline = c(1024L, 2048L), # Non-zero baselines
-    ADC_units = c("mV", "mV"),
-    label = c("I", "II")
-  )
-
-  egm_obj <- egm(signal, header)
-
-  # Write in digital units (default)
-  write_wfdb(
-    data = egm_obj,
-    record = 'baseline-test',
-    record_dir = tmp_dir,
-    units = "digital"
-  )
-
-  # Read back in digital units
-  egm_read <- read_wfdb(
-    record = 'baseline-test',
-    record_dir = tmp_dir,
-    units = "digital"
-  )
-
-  # Digital units should preserve exact raw ADC values
-  expect_equal(egm_read$signal$I, signal$I)
-  expect_equal(egm_read$signal$II, signal$II)
-  expect_equal(egm_read$header$ADC_baseline, c(1024L, 2048L))
-})
-
-test_that('physical units apply correct conversion with baseline and gain', {
-  skip_if_not_installed('withr')
-
-  tmp_dir <- withr::local_tempdir()
-
-  # Create signal with known ADC values
-  # Channel I: ADC=1024, baseline=1024, gain=200 -> physical=0.0
-  # Channel I: ADC=1224, baseline=1024, gain=200 -> physical=1.0
-  signal <- signal_table(data.table::data.table(
-    sample = 0:4,
-    I = as.integer(c(1024, 1124, 1224, 1324, 1424)),
-    II = as.integer(c(2048, 2248, 2448, 2648, 2848))
-  ))
-
-  header <- header_table(
-    record_name = 'physical-test',
-    number_of_channels = 2L,
-    frequency = 250,
-    samples = nrow(signal),
-    storage_format = c(16L, 16L),
-    ADC_gain = c(200, 200),
     ADC_baseline = c(1024L, 2048L),
     ADC_units = c("mV", "mV"),
     label = c("I", "II")
   )
 
-  egm_obj <- egm(signal, header)
+  EGM_obj <- EGM(signal, header)
 
-  # Write in digital units
   write_wfdb(
-    data = egm_obj,
-    record = 'physical-test',
+    data = EGM_obj,
+    record = 'baseline-test',
     record_dir = tmp_dir,
     units = "digital"
   )
 
-  # Read in physical units
-  egm_physical <- read_wfdb(
-    record = 'physical-test',
+  EGM_read <- read_wfdb(
+    record = 'baseline-test',
     record_dir = tmp_dir,
-    units = "physical"
+    units = "digital"
   )
 
-  # Check conversion: physical = (digital - baseline) / gain
-  # For channel I: (1024 - 1024) / 200 = 0.0
-  expect_equal(egm_physical$signal$I[1], 0.0, tolerance = 1e-10)
-  # For channel I: (1224 - 1024) / 200 = 1.0
-  expect_equal(egm_physical$signal$I[3], 1.0, tolerance = 1e-10)
-
-  # For channel II: (2048 - 2048) / 200 = 0.0
-  expect_equal(egm_physical$signal$II[1], 0.0, tolerance = 1e-10)
-  # For channel II: (2448 - 2048) / 200 = 2.0
-  expect_equal(egm_physical$signal$II[3], 2.0, tolerance = 1e-10)
-})
-
-test_that('physical units round-trip preserves values', {
-  skip_if_not_installed('withr')
-
-  tmp_dir <- withr::local_tempdir()
-
-  # Create signal in physical units (mV)
-  signal_physical <- signal_table(data.table::data.table(
-    sample = 0:4,
-    I = c(-1.0, -0.5, 0.0, 0.5, 1.0),
-    II = c(-2.0, -1.0, 0.0, 1.0, 2.0)
-  ))
-
-  header <- header_table(
-    record_name = 'physical-roundtrip',
-    number_of_channels = 2L,
-    frequency = 250,
-    samples = nrow(signal_physical),
-    storage_format = c(16L, 16L),
-    ADC_gain = c(200, 200),
-    ADC_baseline = c(1024L, 2048L),
-    ADC_units = c("mV", "mV"),
-    label = c("I", "II")
-  )
-
-  egm_obj <- egm(signal_physical, header)
-
-  # Write in physical units (should convert to digital internally)
-  write_wfdb(
-    data = egm_obj,
-    record = 'physical-roundtrip',
-    record_dir = tmp_dir,
-    units = "physical"
-  )
-
-  # Read back in physical units
-  egm_read <- read_wfdb(
-    record = 'physical-roundtrip',
-    record_dir = tmp_dir,
-    units = "physical"
-  )
-
-  # Physical values should round-trip accurately (within rounding error)
-  expect_equal(egm_read$signal$I, signal_physical$I, tolerance = 1e-2)
-  expect_equal(egm_read$signal$II, signal_physical$II, tolerance = 1e-2)
+  expect_equal(EGM_read$signal$I, signal$I)
+  expect_equal(EGM_read$signal$II, signal$II)
+  expect_equal(EGM_read$header$ADC_baseline, c(1024L, 2048L))
 })
 
 test_that('digital-to-physical-to-digital round-trip is exact', {
@@ -648,7 +689,6 @@ test_that('digital-to-physical-to-digital round-trip is exact', {
 
   tmp_dir <- withr::local_tempdir()
 
-  # Start with digital values
   signal_digital <- signal_table(data.table::data.table(
     sample = 0:4,
     I = as.integer(c(1024, 1124, 1224, 1324, 1424)),
@@ -667,38 +707,107 @@ test_that('digital-to-physical-to-digital round-trip is exact', {
     label = c("I", "II")
   )
 
-  # Write digital
-  egm_obj <- egm(signal_digital, header)
+  EGM_obj <- EGM(signal_digital, header)
   write_wfdb(
-    data = egm_obj,
+    data = EGM_obj,
     record = 'full-roundtrip',
     record_dir = tmp_dir,
     units = "digital"
   )
 
-  # Read as physical
-  egm_physical <- read_wfdb(
+  EGM_physical <- read_wfdb(
     record = 'full-roundtrip',
     record_dir = tmp_dir,
     units = "physical"
   )
 
-  # Write physical back
+  expect_equal(EGM_physical$signal$I[1], 0.0, tolerance = 1e-10)
+  expect_equal(EGM_physical$signal$I[3], 1.0, tolerance = 1e-10)
+  expect_equal(EGM_physical$signal$II[1], 0.0, tolerance = 1e-10)
+  expect_equal(EGM_physical$signal$II[3], 2.0, tolerance = 1e-10)
+
   write_wfdb(
-    data = egm_physical,
+    data = EGM_physical,
     record = 'full-roundtrip-2',
     record_dir = tmp_dir,
     units = "physical"
   )
 
-  # Read as digital
-  egm_digital_final <- read_wfdb(
+  EGM_digital_final <- read_wfdb(
     record = 'full-roundtrip-2',
     record_dir = tmp_dir,
     units = "digital"
   )
 
-  # Should get back original digital values (within rounding)
-  expect_equal(egm_digital_final$signal$I, signal_digital$I, tolerance = 1)
-  expect_equal(egm_digital_final$signal$II, signal_digital$II, tolerance = 1)
+  expect_equal(EGM_digital_final$signal$I, signal_digital$I, tolerance = 1)
+  expect_equal(EGM_digital_final$signal$II, signal_digital$II, tolerance = 1)
+})
+
+# Signal units --------------------------------------------------------------
+
+test_that('a signal table says which units it holds', {
+  digital <- read_wfdb('ecg', test_path())
+  physical <- read_wfdb('ecg', test_path(), units = 'physical')
+
+  expect_equal(signal_units(digital), 'digital')
+  expect_equal(signal_units(physical), 'physical')
+  expect_equal(signal_units(physical$signal), 'physical')
+
+  # The two differ by the ADC gain, which nothing in the values reveals
+  gain <- as.numeric(digital$header$ADC_gain[[1]])
+  expect_equal(
+    as.numeric(physical$signal$II),
+    as.numeric(digital$signal$II) / gain,
+    tolerance = 1e-8
+  )
+
+  # A table built by hand is digital unless it says otherwise
+  expect_equal(signal_units(signal_table(sample = 0:4, II = as.numeric(0:4))), 'digital')
+  expect_equal(
+    signal_units(signal_table(sample = 0:4, II = as.numeric(0:4), units = 'physical')),
+    'physical'
+  )
+  expect_match(
+    paste(capture.output(print(physical$signal)), collapse = ' '),
+    'physical units'
+  )
+})
+
+test_that('the units label survives the transforms', {
+  physical <- read_wfdb('ecg-sinus', test_path(), 'ann', units = 'physical')
+
+  beats <- suppressMessages(get_windows(physical, by = by_beat(channel = 2)))
+  expect_equal(signal_units(beats[[1]]), 'physical')
+  expect_equal(signal_units(median_window(beats)), 'physical')
+  expect_equal(signal_units(change_frequency(physical, 250)), 'physical')
+  expect_equal(signal_units(normalize_window(beats)[[1]]), 'physical')
+  expect_equal(
+    signal_units(pad_window(beats, target_samples = 900)[[1]]),
+    'physical'
+  )
+  expect_equal(signal_units(as_ECG(physical)), 'physical')
+})
+
+test_that('write_wfdb refuses units that contradict the signal', {
+  skip_if_not_installed('withr')
+
+  physical <- read_wfdb('ecg', test_path(), units = 'physical')
+  digital <- read_wfdb('ecg', test_path())
+
+  withr::with_tempdir({
+    # Writing physical values as though they were ADC counts is a gain-sized
+    # error, and one that leaves no trace in the file
+    expect_error(
+      write_wfdb(physical, 'out', '.'),
+      'labelled "physical"'
+    )
+    expect_no_error(write_wfdb(physical, 'out', '.', units = 'physical'))
+
+    # A digital signal still round-trips on the defaults
+    expect_no_error(write_wfdb(digital, 'digital', '.'))
+    expect_equal(
+      read_wfdb('digital', '.')$signal$II,
+      digital$signal$II
+    )
+  })
 })

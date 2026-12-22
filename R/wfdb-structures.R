@@ -7,6 +7,17 @@
 #'   number of rows. It will add a column of index positions called `sample` if
 #'   it does not already exist.
 #'
+#' @details Every signal table is labelled with the units its values are in,
+#'   `"digital"` or `"physical"`, readable with [signal_units()]. The label is
+#'   carried through windowing, padding, medians and resampling, so a table many
+#'   steps from the file it was read out of still says what its numbers mean.
+#'
+#'   The distinction is a factor of the ADC gain - commonly 200 - and nothing in
+#'   the values themselves reveals which one is in hand. Since the same amplitude
+#'   is a plausible number in either, a mislabelled signal is not detectable
+#'   downstream; only the label makes it checkable. [write_wfdb()] refuses to
+#'   write a table whose label contradicts the units it was told to expect.
+#'
 #' @returns An object of class `signal_table`, which is an extension of the
 #'   `data.table` class. The `sample` column is *invariant* and will always be
 #'   present. The other columns represent additional channels.
@@ -15,8 +26,14 @@
 #'
 #' @param ... A `list` of equal lengths
 #'
+#' @param units A `character` naming the units the values are in, either
+#'   `"digital"` (raw ADC counts, the default) or `"physical"` (the units the
+#'   header names, usually mV). Must be given by name.
+#'
+#' @seealso [signal_units()], [read_wfdb()]
+#'
 #' @export
-signal_table <- function(...) {
+signal_table <- function(..., units = c("digital", "physical")) {
   # Invariant rules:
   # 	Can add and remove rows (each row is a time point)
   # 	Rows can NOT be re-ordered
@@ -26,10 +43,11 @@ signal_table <- function(...) {
   # Invariant columns:
   # 	sample <integer> = represents a time point and order of data
 
+  units <- match.arg(units)
   x <- df_list(..., .name_repair = ~ make.unique(.x, sep = "_"))
 
   if (length(x) == 0) {
-    return(new_signal_table())
+    return(new_signal_table(units = units))
   }
 
   # Check to see if a `sample` column exists
@@ -37,29 +55,79 @@ signal_table <- function(...) {
   if ('sample' %in% names(x)) {
     y <- x[c('sample', names(x)[which(names(x) != 'sample')])]
   } else {
-    x$sample <- 1:max(lengths(x))
+    x$sample <- seq_len(max(lengths(x))) - 1L
     y <- x[c('sample', names(x)[which(names(x) != 'sample')])]
   }
 
   # Last checks
-  checkmate::assert_list(y, types = 'numeric')
-  checkmate::assert_names(names(y), must.include = 'sample')
-  checkmate::assert_integer(y$sample)
+  stopifnot(
+    'Signal channels must all be numeric' = all(vapply(y, is.numeric, logical(1))),
+    'A signal table must carry a `sample` column' = 'sample' %in% names(y),
+    'The `sample` column must be an integer' = is.integer(y$sample)
+  )
 
-  new_signal_table(data = y)
+  new_signal_table(data = y, units = units)
 }
 
 #' @keywords internal
-new_signal_table <- function(data = list()) {
-  new_data_frame(data, class = c('signal_table', 'data.table'))
+new_signal_table <- function(data = list(), units = "digital") {
+  new_data_frame(
+    data,
+    units = units,
+    class = c('signal_table', 'data.table')
+  )
 }
 
 #' @export
 print.signal_table <- function(x, ...) {
-  cat(sprintf('<%s: %s x %s>\n', class(x)[[1]], dim(x)[1], dim(x)[2]))
+  cat(sprintf(
+    '<%s: %s x %s, %s units>\n',
+    class(x)[[1]],
+    dim(x)[1],
+    dim(x)[2],
+    signal_units(x)
+  ))
   if (length(x) > 0) {
     NextMethod()
   }
+}
+
+#' Units a signal is recorded in
+#'
+#' @description
+#'
+#' `r lifecycle::badge("experimental")`
+#'
+#' Reports whether a signal holds raw ADC counts (`"digital"`) or the physical
+#' units its header names (`"physical"`, usually mV). The two differ by the ADC
+#' gain - 200 in a great many records - and nothing in the values themselves
+#' says which is which, so the answer is carried as a label rather than inferred.
+#'
+#' @param x An `EGM` object or a `signal_table`.
+#'
+#' @return A single `character`, `"digital"` or `"physical"`.
+#'
+#' @examples
+#' \dontrun{
+#' signal_units(read_wfdb("ecg", test_path()))
+#' #> [1] "digital"
+#'
+#' signal_units(read_wfdb("ecg", test_path(), units = "physical"))
+#' #> [1] "physical"
+#' }
+#'
+#' @seealso [read_wfdb()], [signal_table()]
+#'
+#' @export
+signal_units <- function(x) {
+  signal <- if (is_signal_table(x)) x else x$signal
+  units <- attr(signal, "units")
+  # Anything built before the label existed, or by a route that dropped it, is
+  # digital: that is what every reader in this package produced by default
+  if (is.null(units) || !nzchar(units[1])) {
+    return("digital")
+  }
+  as.character(units[1])
 }
 
 #' @export
@@ -160,12 +228,26 @@ vec_cast.signal_table.data.frame <- function(x, to, ...) {
 #'   annotation
 #'
 #' @param channel An `integer` representing the channel number of the
-#'   annotation, or a `character` representing the channel name
+#'   annotation, or a `character` representing the channel name. A name is
+#'   resolved to its signal number when the table is added to a record with
+#'   [add_annotation()]; [write_annotation()] refuses a table still holding
+#'   names, since the file stores an integer. See [channels] for how the
+#'   numbers count.
 #'
 #' @param number An additional `integer` value or number that classifies the
 #'   annotation (allows for compatibility with multiple annotation types)
 #'
+#' @param aux A `character` auxiliary string carried with each annotation, the
+#'   WFDB `aux` field. Free text, such as a rhythm label (`"(AFIB"`) or a note
+#'   from the annotator. Defaults to empty.
+#'
 #' @param frequency An `integer` that represents the sampling frequency in Hertz
+#'
+#' @param channel_zero How the `channel` values given count signals: `"global"`
+#'   (default), from `1` with `0` the global channel, which is how the table
+#'   holds them; or `"signal"`, from `0` as the WFDB tools count, in which case
+#'   one is added to each so the table counts from `1` like every other, and
+#'   [write_annotation()] takes it off again by default. See [channels].
 #'
 #' @export
 annotation_table <- function(
@@ -177,8 +259,11 @@ annotation_table <- function(
   subtype = character(),
   channel = integer(),
   number = integer(),
+  aux = character(),
+  channel_zero = c("global", "signal"),
   ...
 ) {
+  channel_zero <- match.arg(channel_zero)
   # Invariant rules:
   # 	Can add and remove rows (each row is an annotation)
   # 	Rows CAN be re-ordered
@@ -214,9 +299,26 @@ annotation_table <- function(
     number <- vector(mode = "integer", length = n)
   }
 
-  # Channel
+  # Channel. A file that counts signals from 0 is renumbered here, once, so that
+  # every table in memory counts from 1 with 0 the global channel and no
+  # consumer has to ask which convention it is looking at.
   if (length(channel) == 0) {
     channel <- vector(mode = "integer", length = n)
+  }
+  if (identical(channel_zero, "signal")) {
+    if (!is.numeric(channel)) {
+      stop(
+        "`channel_zero = \"signal\"` renumbers channel numbers, so `channel` ",
+        "must be numeric, not ", class(channel)[1],
+        call. = FALSE
+      )
+    }
+    channel <- as.integer(channel) + 1L
+  }
+
+  # Auxiliary data
+  if (length(aux) == 0) {
+    aux <- vector(mode = "character", length = n)
   }
 
   # Sample/time are more complicated
@@ -254,29 +356,38 @@ annotation_table <- function(
     type = type,
     subtype = subtype,
     channel = channel,
-    number = number
+    number = number,
+    aux = aux
   )
 
-  new_annotation_table(x, annotator)
+  new_annotation_table(x, annotator, channel_zero)
 }
 
 #' @keywords internal
-new_annotation_table <- function(x = list(), annotator = character()) {
+new_annotation_table <- function(
+  x = list(),
+  annotator = character(),
+  channel_zero = "global"
+) {
   if (length(x) > 0) {
-    checkmate::assert_list(
-      x,
-      types = c("numeric", "integer", "character")
-    )
-
-    checkmate::assert_names(
-      names(x),
-      identical.to = c("time", "sample", "type", "subtype", "channel", "number")
+    stopifnot(
+      "Annotation columns must be numeric or character" = all(vapply(
+        x,
+        function(column) is.numeric(column) || is.character(column),
+        logical(1)
+      )),
+      "An annotation table holds exactly the WFDB annotation columns" =
+        identical(
+          names(x),
+          c("time", "sample", "type", "subtype", "channel", "number", "aux")
+        )
     )
   }
 
   new_data_frame(
     x,
     annotator = annotator,
+    channel_zero = channel_zero,
     class = c("annotation_table", "data.table")
   )
 }
@@ -284,11 +395,28 @@ new_annotation_table <- function(x = list(), annotator = character()) {
 #' @export
 print.annotation_table <- function(x, ...) {
   if (nrow(x) > 0) {
+    # A table built by hand carries no annotator, and `sprintf()` fed a
+    # zero-length argument returns `character(0)` - which printed the whole
+    # header as nothing at all rather than as a header without a name
+    annotator <- attributes(x)$annotator
+    annotator <- if (length(annotator) == 0 || !nzchar(annotator[1])) {
+      ""
+    } else {
+      paste0(" `", annotator[1], "`")
+    }
+
+    # The channel convention is named only when it is the unusual one, so that
+    # an ordinary table prints as it always has
     cat(sprintf(
-      '<%s: %s `%s` annotations>\n',
+      '<%s: %s%s annotations%s>\n',
       class(x)[[1]],
       dim(x)[1],
-      attributes(x)$annotator
+      annotator,
+      if (identical(channel_zero(x), "signal")) {
+        ", file counts signals from 0"
+      } else {
+        ""
+      }
     ))
     if (lengths(x)[1] > 0) {
       NextMethod()
@@ -308,6 +436,49 @@ vec_ptype_full.annotation_table <- function(x, ...) "annotation_table"
 #' @rdname annotation_table
 is_annotation_table <- function(x) {
   inherits(x, "annotation_table")
+}
+
+#' How the file behind an annotation table counts its signals
+#'
+#' @description
+#'
+#' `r lifecycle::badge("experimental")`
+#'
+#' Reports the convention of the file an annotation table was read from, and
+#' will be written back to: `"global"`, where channels count signals from `1`
+#' and `0` marks a fiducial belonging to no lead in particular, or `"signal"`,
+#' where they count from `0` as the WFDB tools do.
+#'
+#' @details In memory every table counts from `1`, with `0` the global channel.
+#'   A file declared `"signal"` at [read_annotation()] or [read_wfdb()] has one
+#'   added to each channel as it is read, so the label here says nothing about
+#'   the numbers in the table; it says how [write_annotation()] should number
+#'   them on the way out, which it does by default. See [channels] for why the
+#'   WFDB specification leaves the two readings open.
+#'
+#' @param x An `annotation_table`, or an `EGM` carrying one.
+#'
+#' @return A single `character`, `"global"` or `"signal"`.
+#'
+#' @examples
+#' \dontrun{
+#' channel_zero(get_annotation(read_wfdb("ecg", test_path(), "ecgpuwave")))
+#' #> [1] "global"
+#' }
+#'
+#' @seealso [channels] for the policy, [read_annotation()] to declare it,
+#'   [write_annotation()] to override it on the way out.
+#'
+#' @export
+channel_zero <- function(x) {
+  ann <- if (is_annotation_table(x) || is.data.frame(x)) x else get_single_annotation(x)
+  value <- attr(ann, "channel_zero")
+  # A table built without the label, or by a route that dropped it, is written
+  # the way it is held: counting signals from 1
+  if (is.null(value) || !identical(as.character(value)[1], "signal")) {
+    return("global")
+  }
+  "signal"
 }
 
 #' @keywords internal
@@ -463,12 +634,12 @@ vec_cast.annotation_table.data.frame <- function(x, to, ...) {
 header_table <- function(
   record_name = character(), # Record line information
   number_of_channels = integer(),
-  frequency = 250.0,
+  frequency = integer(),
   samples = integer(),
-  start_time = strptime(Sys.time(), "%Y-%m-%d %H:%M:%OSn"),
+  start_time = as.POSIXct(NA),
   ADC_saturation = integer(),
   file_name = character(), # Signal specific information
-  storage_format = 16L,
+  storage_format = integer(),
   ADC_gain = 200L,
   ADC_baseline = ADC_zero,
   ADC_units = "mV",
@@ -490,11 +661,15 @@ header_table <- function(
   # 	Signal line(s)
   # 	Info strings
 
-  # File name from record name
-  if (length(record_name) == 0) {
-    record_name <- NA
-    file_name <- NA
-  } else {
+  # Use the conventional record-based signal file name only when the caller
+  # did not provide one.  WFDB explicitly permits arbitrary signal file names,
+  # so replacing a parsed name here breaks imported records on read and write.
+  if (length(record_name) == 0 || is.na(record_name[1])) {
+    record_name <- NA_character_
+    if (length(file_name) == 0) {
+      file_name <- NA_character_
+    }
+  } else if (length(file_name) == 0) {
     file_name <- paste0(record_name, '.dat')
   }
 
@@ -552,8 +727,6 @@ header_table <- function(
     ADC_gain <- ADC_saturation / additional_gain
   }
 
-  # TODO
-  # Option characteristics
 
   # Signal specifications
   channel_count <- if (
@@ -563,7 +736,10 @@ header_table <- function(
   } else {
     as.integer(number_of_channels[1])
   }
-  if (channel_count == 0L && length(storage_format) > 0) {
+  # Infer channel count from label or storage_format if not explicitly provided
+  if (channel_count == 0L && length(label) > 0) {
+    channel_count <- as.integer(length(label))
+  } else if (channel_count == 0L && length(storage_format) > 0) {
     channel_count <- as.integer(length(storage_format))
   }
   channel_numbers <- if (channel_count > 0L) {
@@ -572,9 +748,26 @@ header_table <- function(
     integer()
   }
 
+  # Prepare per-channel values, ensuring they match channel_count
+  file_name_vec <- if (length(file_name) == 0 && channel_count > 0) {
+    rep(NA_character_, channel_count)
+  } else if (length(file_name) > 0) {
+    file_name
+  } else {
+    NA_character_
+  }
+
+  storage_format_vec <- if (length(storage_format) == 0 && channel_count > 0) {
+    rep(16L, channel_count) # Default to 16-bit when channels exist
+  } else if (length(storage_format) > 0) {
+    storage_format
+  } else {
+    integer()
+  }
+
   x <- df_list(
-    "file_name" = ifelse(length(file_name) == 0, NA_character_, file_name),
-    "storage_format" = storage_format,
+    "file_name" = file_name_vec,
+    "storage_format" = storage_format_vec,
     "number" = channel_numbers,
     "ADC_gain" = ADC_gain,
     "ADC_baseline" = ADC_baseline,
@@ -594,8 +787,6 @@ header_table <- function(
     "scale" = ifelse(length(scale) == 0, NA, scale)
   )
 
-  # TODO
-  # Info strings
 
   record_line$number_of_channels <- channel_count
 

@@ -2,27 +2,72 @@
 % Please edit documentation in R/fwave.R
 \name{analyze_atrial_signal}
 \alias{analyze_atrial_signal}
-\title{Analyze F waves in atrial fibrillation ECG}
+\title{Analyse an isolated atrial signal}
 \usage{
 analyze_atrial_signal(
   atrial_signal,
   frequency,
-  characteristics = c("amplitude", "approximate_entropy", "dominant_frequency"),
-  ...
+  characteristics = c("amplitude", "dominant_frequency", "organization",
+    "sample_entropy"),
+  original_signal = NULL,
+  raw_signal = original_signal,
+  qrs_loc = NULL,
+  annotation = NULL,
+  amplitude_window = c("tq", "all"),
+  band = c(4, 10),
+  dominant_frequency = NULL,
+  entropy_rate = 256,
+  entropy_input = c("broadband", "main_atrial_wave"),
+  entropy_bandwidth = 3,
+  entropy_tolerance = 0.2,
+  tol = 0.15
 )
 }
 \arguments{
-\item{atrial_signal}{Numeric vector of the atrial signal}
+\item{atrial_signal}{Numeric vector of the cancelled (atrial) signal}
 
-\item{frequency}{Sampling frequency of the signal}
+\item{frequency}{Sampling frequency in Hz}
 
-\item{characteristics}{Vector of characteristics to analyze}
+\item{characteristics}{Character vector of features to compute}
 
-\item{...}{Additional parameters for specific analyses}
+\item{original_signal}{The uncancelled, filtered signal for the same lead,
+which is what the cancellation residual and the harmonic evidence are
+measured against.}
+
+\item{raw_signal}{The same lead before bandpass filtering, used for the QRS
+excursion. Falls back to \code{original_signal}. The passband reaches only
+30 Hz, and the QRS carries energy above it, so a filtered excursion is
+small by 4-37\% across the leads of the bundled records, median 14\%, and by
+how much depends on the lead and the QRS width -- which would put a
+morphology-dependent factor into \code{f_ratio}, the one amplitude measure whose
+whole purpose is comparability between patients.}
+
+\item{qrs_loc}{Integer vector of QRS positions}
+
+\item{annotation}{Optional annotation table used to locate TQ segments. It
+must already be resolved to a single lead; see \code{\link[=extract_f_waves]{extract_f_waves()}}.}
+
+\item{amplitude_window}{Either \code{"tq"} or \code{"all"}}
+
+\item{band}{Numeric length-2 frequency band in Hz}
+
+\item{dominant_frequency}{Dominant frequency in Hz to use for the rate, the
+organisation index and the main atrial wave, or \code{NULL} (default) to
+estimate it from \code{atrial_signal}. \code{\link[=extract_f_waves]{extract_f_waves()}} passes the record's
+in, so every lead is read at one frequency.}
+
+\item{entropy_rate}{Rate in Hz to decimate to before computing entropy}
+
+\item{entropy_input, entropy_bandwidth, entropy_tolerance}{What the entropy is
+taken of, how wide a band around \code{dominant_frequency} the main atrial wave
+keeps, and the tolerance \code{r} as a multiple of the standard deviation; see
+\code{\link[=extract_f_waves]{extract_f_waves()}}.}
+
+\item{tol}{Tolerance for the harmonic coincidence test}
 }
 \value{
-A list containing the results of the requested analyses
+A named list of features
 }
 \description{
-Analyze F waves in atrial fibrillation ECG
+Analyse an isolated atrial signal
 }

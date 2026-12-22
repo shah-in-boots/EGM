@@ -11,33 +11,29 @@ acceptable, as well as hyphens (-) and underscores (_)}
 \item{record_dir}{File path of directory that should be used read and write
 files. Defaults to current directory.}
 
-\item{annotator}{String that is the name of a WFDB-compatible annotation
-type, serving as the extension for the file that is written containing that
-annotation. Please see \code{\link[=read_annotation]{read_annotation()}} and \code{\link[=write_annotation]{write_annotation()}} for
-further details.}
+\item{annotator}{Character vector of WFDB-compatible annotation types.
+When reading, multiple annotators can be specified to read multiple
+annotation files simultaneously (e.g., \code{c("ecgpuwave", "atr")}). When
+writing, must be a single string serving as the file extension. See
+\code{\link[=read_annotation]{read_annotation()}} and \code{\link[=write_annotation]{write_annotation()}} for further details.}
 
 \item{...}{Additional arguments to be passed to the function}
 }
 \description{
-This implementation of WFDB is a back-end for the WFDB using a combination of
-\emph{python}, \emph{C++}, and \emph{C} language. The related functions are documented
-separately. This serves as an overview of the conversion of WFDB formats to R
-formats. In this documentation, the specific WFDB generated files will be
-described.
+\code{{EGM}} reads and writes the WFDB record format directly, in R and C++ - it
+does not call the WFDB tools, and none of them need to be installed. This
+page is an overview of the format itself and of how each of its three files
+becomes an R object; the functions that do the reading and writing are
+documented separately.
 }
 \section{WFDB}{
 The WFDB (Waveform Database) Software Package has been developed over the
 past thirty years, providing a large collection of software for processing
-and analyzing physiological waveforms. The package is written in highly
-portable C and can be used on all popular platforms, including GNU/Linux,
-MacOS X, MS-Windows, and all versions of Unix.
-
-The foundation of the WFDB Software Package is the WFDB library,
-consisting of a set of functions for reading and writing digitized signals
-and annotations. These functions can be used by programs written in C, C++,
-or Fortran, running under any operating system for which an ANSI/ISO C
-compiler is available, including all versions of Unix, MS-DOS, MS-Windows,
-the Macintosh OS, and VMS.
+and analyzing physiological waveforms. It is written in portable C, and its
+foundation is the WFDB library: a set of functions for reading and writing
+digitized signals and annotations. What this package shares with it is the
+on-disk format, not the code - a record written here is readable by the WFDB
+tools and vice versa.
 }
 
 \section{Data format}{
@@ -53,7 +49,6 @@ triggers
 }
 
 \author{
-Original software: George Moody, Tom Pollard, Benjamin Moody \cr
-R implementation: Anish S. Shah \cr
-Last updated: 2025-11-01 \cr
+Original WFDB software: George Moody, Tom Pollard, Benjamin Moody \cr
+R and C++ implementation of the format: Anish S. Shah \cr
 }

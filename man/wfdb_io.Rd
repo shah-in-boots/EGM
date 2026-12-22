@@ -22,11 +22,12 @@ read_wfdb(
   record,
   record_dir = ".",
   annotator = NULL,
-  begin = 0,
-  end = NA_integer_,
-  interval = NA_integer_,
+  begin = NULL,
+  end = NULL,
+  interval = NULL,
   units = c("digital", "physical"),
   channels = character(),
+  channel_zero = c("auto", "global", "signal"),
   ...
 )
 
@@ -34,9 +35,9 @@ read_signal(
   record,
   record_dir = ".",
   header = NULL,
-  begin = 0,
-  end = NA_integer_,
-  interval = NA_integer_,
+  begin = NULL,
+  end = NULL,
+  interval = NULL,
   units = c("digital", "physical"),
   channels = character(),
   ...
@@ -45,10 +46,10 @@ read_signal(
 read_header(record, record_dir = ".", ...)
 }
 \arguments{
-\item{data}{Can either be an \code{egm} object, or a \code{data.frame} (or similar)
+\item{data}{Can either be an \code{EGM} object, or a \code{data.frame} (or similar)
 object. The function will appropriately set defaults based on the type.
 \itemize{
-\item \code{egm} = Will extract signal and header data directly from object, and thus is simplest to convert to a WFDB format
+\item \code{EGM} = Will extract signal and header data directly from object, and thus is simplest to convert to a WFDB format
 \item \code{signal_table} = This is a customized \code{data.table} class that has an invariant column containing sample information.
 \item \code{data.frame} or \code{data.table} = Must have a column that represents a time point or index, and columns that represent signal values (preferably integers)
 }}
@@ -86,25 +87,53 @@ without any scaling applied. Use this to preserve exact round-trip fidelity.
 using the formula: \code{physical = (digital - baseline) / gain}, where \code{baseline}
 and \code{gain} are specified in the header file. This is the human-readable format
 for analysis.
-}}
+}
+
+The two differ by the ADC gain, which is commonly 200, so reading digital
+counts as though they were millivolts is a 200-fold error - and one that no
+downstream check can catch on its own, since the same number is plausible in
+either. The signal table returned by \code{\link[=read_wfdb]{read_wfdb()}} and \code{\link[=read_signal]{read_signal()}}
+therefore carries its units as a label, readable with \code{\link[=signal_units]{signal_units()}} and
+preserved through windowing, padding, medians and resampling.
+\code{\link[=write_wfdb]{write_wfdb()}} refuses to write a signal whose label contradicts the \code{units}
+it was told to expect.}
 
 \item{...}{Additional arguments to be passed to the function}
 
-\item{annotator}{String that is the name of a WFDB-compatible annotation
-type, serving as the extension for the file that is written containing that
-annotation. Please see \code{\link[=read_annotation]{read_annotation()}} and \code{\link[=write_annotation]{write_annotation()}} for
-further details.}
+\item{annotator}{Character vector of WFDB-compatible annotation types.
+When reading, multiple annotators can be specified to read multiple
+annotation files simultaneously (e.g., \code{c("ecgpuwave", "atr")}). When
+writing, must be a single string serving as the file extension. See
+\code{\link[=read_annotation]{read_annotation()}} and \code{\link[=write_annotation]{write_annotation()}} for further details.}
 
-\item{begin, end, interval}{Timepoint as an \code{integer} (representing seconds),
-which is converted to an index position based on sampling frequency. The
-default is to start at the beginning of the record. If \code{end} or \code{interval}
-are given, the earlier of the two will be returned. The \code{end} argument
-gives a time index to read until. The \code{interval} argument is the length of
-time past the start point.}
+\item{begin, end}{Times delimiting a half-open range. Time-only character
+values such as \code{"00:00:01.5"} are elapsed from the record start; dated
+strings and \code{POSIXt} values are absolute timestamps. A date is required for
+studies longer than one day. See \code{\link[=validate_time_parameters]{validate_time_parameters()}} for formats.}
+
+\item{interval}{A duration after \code{begin} that takes precedence over \code{end}.
+Numeric values are seconds; character shortcuts such as \code{"30s"},
+\code{"100 ms"}, and \code{"2 min"} are supported.}
 
 \item{channels}{Either the signal/channel in a \code{character} vector as a name or number.
 Allows for duplication of signal or to re-order signal if needed. If
 nothing is given, will default to all channels available.}
+
+\item{channel_zero}{How the annotation file counts its signals. In memory a
+\code{channel} always counts them from \code{1}, as \code{header$number} does, with \code{0}
+the global channel for a fiducial belonging to no lead; this argument says
+how the file does. On reading, \code{"auto"} (default) takes a column as
+counting from \code{1} - which an all-zero column and a \verb{1 .. nsig} column both
+do - and refuses the one column that could count either way, running
+\verb{0 .. nsig-1} exactly, with a message naming the two declarations.
+\code{"global"} reads every column as counting from \code{1}; \code{"signal"} reads it as
+counting from \code{0}, as the WFDB tools do, and adds one to each channel so
+the table counts from \code{1} like every other. The table remembers which,
+readable with \code{\link[=channel_zero]{channel_zero()}}, and \code{\link[=write_annotation]{write_annotation()}} uses that by
+default (\code{NULL}) to number the file the way it came in; give \code{"global"} or
+\code{"signal"} there to choose. A table holding a global annotation cannot be
+written under \code{"signal"}, since the value it would take is the first
+signal's, and that is an error. See \link{channels}.}
 }
 \value{
 Depends on if it is a reading or writing function. For writing, will
@@ -120,12 +149,11 @@ creation of both a \strong{dat} (signal) and \strong{hea} (header) file. These a
 required for reading in files as well.
 }
 \details{
-The \code{begin}, \code{end}, and \code{interval} arguments are converted into sample
-positions using the sampling frequency declared in the WFDB header. The
-reader first determines the starting sample from \code{begin}, then gives
-precedence to \code{interval} (when supplied) before falling back to \code{end}. Any
-request that extends beyond the recorded range is clamped so that the caller
-still receives all available data without a hard failure.
+The \code{begin}, \code{end}, and \code{interval} arguments are validated as time values and
+converted into sample positions using the sampling frequency declared in the
+WFDB header. \code{interval} takes precedence over \code{end}. The resulting range
+includes \code{begin} and excludes \code{end}; requests beyond the recorded duration
+are clamped to the final timestamp.
 }
 \section{Functions}{
 \itemize{
@@ -136,7 +164,7 @@ the function automatically converts to digital units using the inverse formula:
 \code{digital = (physical * gain) + baseline} before writing to disk.
 
 \item \code{read_wfdb()}: Reads a multicomponent WFDB-formatted set of files
-directly into an \code{egm} object. This serves to pull together
+directly into an \code{EGM} object. This serves to pull together
 \code{\link[=read_signal]{read_signal()}}, \code{\link[=read_header]{read_header()}}, and \code{\link[=read_annotation]{read_annotation()}} for simplicity.
 
 \item \code{read_signal()}: Specifically reads the signal data from the WFDB binary

@@ -3,32 +3,26 @@
 #' Waveform Database (WFDB) Software Package
 #'
 #' @author
-#' Original software: George Moody, Tom Pollard, Benjamin Moody \cr
-#' R implementation: Anish S. Shah \cr
-#' Last updated: `r Sys.Date()` \cr
+#' Original WFDB software: George Moody, Tom Pollard, Benjamin Moody \cr
+#' R and C++ implementation of the format: Anish S. Shah \cr
 #'
 #' @description
-#' This implementation of WFDB is a back-end for the WFDB using a combination of
-#' _python_, _C++_, and _C_ language. The related functions are documented
-#' separately. This serves as an overview of the conversion of WFDB formats to R
-#' formats. In this documentation, the specific WFDB generated files will be
-#' described.
+#' `{EGM}` reads and writes the WFDB record format directly, in R and C++ - it
+#' does not call the WFDB tools, and none of them need to be installed. This
+#' page is an overview of the format itself and of how each of its three files
+#' becomes an R object; the functions that do the reading and writing are
+#' documented separately.
 #'
 #' @details
 #' # WFDB
 #'
 #' The WFDB (Waveform Database) Software Package has been developed over the
 #' past thirty years, providing a large collection of software for processing
-#' and analyzing physiological waveforms. The package is written in highly
-#' portable C and can be used on all popular platforms, including GNU/Linux,
-#' MacOS X, MS-Windows, and all versions of Unix.
-#'
-#' The foundation of the WFDB Software Package is the WFDB library,
-#' consisting of a set of functions for reading and writing digitized signals
-#' and annotations. These functions can be used by programs written in C, C++,
-#' or Fortran, running under any operating system for which an ANSI/ISO C
-#' compiler is available, including all versions of Unix, MS-DOS, MS-Windows,
-#' the Macintosh OS, and VMS.
+#' and analyzing physiological waveforms. It is written in portable C, and its
+#' foundation is the WFDB library: a set of functions for reading and writing
+#' digitized signals and annotations. What this package shares with it is the
+#' on-disk format, not the code - a record written here is readable by the WFDB
+#' tools and vice versa.
 #'
 #' # Data format
 #'
@@ -50,10 +44,11 @@
 #' @param record_dir File path of directory that should be used read and write
 #'   files. Defaults to current directory.
 #'
-#' @param annotator String that is the name of a WFDB-compatible annotation
-#'   type, serving as the extension for the file that is written containing that
-#'   annotation. Please see [read_annotation()] and [write_annotation()] for
-#'   further details.
+#' @param annotator Character vector of WFDB-compatible annotation types.
+#'   When reading, multiple annotators can be specified to read multiple
+#'   annotation files simultaneously (e.g., `c("ecgpuwave", "atr")`). When
+#'   writing, must be a single string serving as the file extension. See
+#'   [read_annotation()] and [write_annotation()] for further details.
 #'
 #' @param ... Additional arguments to be passed to the function
 #'
@@ -85,10 +80,10 @@ NULL
 #'
 #' @inheritParams wfdb
 #'
-#' @param data Can either be an `egm` object, or a `data.frame` (or similar)
+#' @param data Can either be an `EGM` object, or a `data.frame` (or similar)
 #'   object. The function will appropriately set defaults based on the type.
 #'
-#'   * `egm` = Will extract signal and header data directly from object, and thus is simplest to convert to a WFDB format
+#'   * `EGM` = Will extract signal and header data directly from object, and thus is simplest to convert to a WFDB format
 #'
 #'   * `signal_table` = This is a customized `data.table` class that has an invariant column containing sample information.
 #'
@@ -107,12 +102,14 @@ NULL
 #'
 #'   * start_time = date/time object
 #'
-#' @param begin,end,interval Timepoint as an `integer` (representing seconds),
-#'   which is converted to an index position based on sampling frequency. The
-#'   default is to start at the beginning of the record. If `end` or `interval`
-#'   are given, the earlier of the two will be returned. The `end` argument
-#'   gives a time index to read until. The `interval` argument is the length of
-#'   time past the start point.
+#' @param begin,end Times delimiting a half-open range. Time-only character
+#'   values such as `"00:00:01.5"` are elapsed from the record start; dated
+#'   strings and `POSIXt` values are absolute timestamps. A date is required for
+#'   studies longer than one day. See [validate_time_parameters()] for formats.
+#'
+#' @param interval A duration after `begin` that takes precedence over `end`.
+#'   Numeric values are seconds; character shortcuts such as `"30s"`,
+#'   `"100 ms"`, and `"2 min"` are supported.
 #'
 #' @param units A `character` string representing either *digital* (DEFAULT) or *physical*
 #'   units that should be used for signal values.
@@ -126,9 +123,34 @@ NULL
 #'   and `gain` are specified in the header file. This is the human-readable format
 #'   for analysis.
 #'
+#'   The two differ by the ADC gain, which is commonly 200, so reading digital
+#'   counts as though they were millivolts is a 200-fold error - and one that no
+#'   downstream check can catch on its own, since the same number is plausible in
+#'   either. The signal table returned by [read_wfdb()] and [read_signal()]
+#'   therefore carries its units as a label, readable with [signal_units()] and
+#'   preserved through windowing, padding, medians and resampling.
+#'   [write_wfdb()] refuses to write a signal whose label contradicts the `units`
+#'   it was told to expect.
+#'
 #' @param channels Either the signal/channel in a `character` vector as a name or number.
 #'   Allows for duplication of signal or to re-order signal if needed. If
 #'   nothing is given, will default to all channels available.
+#'
+#' @param channel_zero How the annotation file counts its signals. In memory a
+#'   `channel` always counts them from `1`, as `header$number` does, with `0`
+#'   the global channel for a fiducial belonging to no lead; this argument says
+#'   how the file does. On reading, `"auto"` (default) takes a column as
+#'   counting from `1` - which an all-zero column and a `1 .. nsig` column both
+#'   do - and refuses the one column that could count either way, running
+#'   `0 .. nsig-1` exactly, with a message naming the two declarations.
+#'   `"global"` reads every column as counting from `1`; `"signal"` reads it as
+#'   counting from `0`, as the WFDB tools do, and adds one to each channel so
+#'   the table counts from `1` like every other. The table remembers which,
+#'   readable with [channel_zero()], and [write_annotation()] uses that by
+#'   default (`NULL`) to number the file the way it came in; give `"global"` or
+#'   `"signal"` there to choose. A table holding a global annotation cannot be
+#'   written under `"signal"`, since the value it would take is the first
+#'   signal's, and that is an error. See [channels].
 #'
 #' @param info_strings A `list` of strings that will be written as an appendix
 #'   to the header file, usually containing information about the channels,
@@ -140,12 +162,11 @@ NULL
 #'   function (e.g. `signal_table()` will return an object of class).
 #'
 #' @details
-#' The `begin`, `end`, and `interval` arguments are converted into sample
-#' positions using the sampling frequency declared in the WFDB header. The
-#' reader first determines the starting sample from `begin`, then gives
-#' precedence to `interval` (when supplied) before falling back to `end`. Any
-#' request that extends beyond the recorded range is clamped so that the caller
-#' still receives all available data without a hard failure.
+#' The `begin`, `end`, and `interval` arguments are validated as time values and
+#' converted into sample positions using the sampling frequency declared in the
+#' WFDB header. `interval` takes precedence over `end`. The resulting range
+#' includes `begin` and excludes `end`; requests beyond the recorded duration
+#' are clamped to the final timestamp.
 #'
 #' @name wfdb_io
 NULL
@@ -169,25 +190,44 @@ write_wfdb <- function(
   units <- match.arg(units)
   # Create the output directory up-front so subsequent file writes do not
   # fail midway through the export pipeline.
-  if (!fs::dir_exists(record_dir)) {
-    fs::dir_create(record_dir, recurse = TRUE)
+  if (!dir.exists(record_dir)) {
+    dir.create(record_dir, recursive = TRUE)
   }
 
-  if (inherits(data, "egm")) {
+  if (inherits(data, "EGM")) {
     if (!is.null(header)) {
       message(
-        "Ignoring the supplied `header` because `data` is an `egm` object; its embedded header already contains the metadata required for WFDB exports."
+        "Ignoring the supplied `header` because `data` is an `EGM` object; its embedded header already contains the metadata required for WFDB exports."
       )
     }
     signal <- data$signal
     header <- data$header
   } else {
-    signal <- signal_table(data)
+    signal <- signal_table(data, units = units)
+  }
+
+  # `units` declares what the caller is handing over, and the signal says what it
+  # actually holds. Disagreement is a gain-sized error - 200-fold in a typical
+  # record - and it is invisible in the written file, so it is refused here.
+  carried <- signal_units(signal)
+  if (!identical(carried, units)) {
+    stop(
+      "`units` was given as \"",
+      units,
+      "\", but this signal is labelled \"",
+      carried,
+      "\". Writing it as ",
+      units,
+      " would rescale every value by the ADC gain. Pass `units = \"",
+      carried,
+      "\"`, or relabel the signal if the label is the thing that is wrong.",
+      call. = FALSE
+    )
   }
 
   if (is.null(header)) {
     stop(
-      "A header_table must be supplied when `data` is not an `egm` object"
+      "A header_table must be supplied when `data` is not an `EGM` object"
     )
   }
   if (!inherits(header, "header_table")) {
@@ -236,6 +276,13 @@ write_wfdb <- function(
   # sample column followed by one column per channel in the same order as
   # the header entries.
   signal_dt <- data.table::as.data.table(signal)
+  expected_samples <- seq_len(nrow(signal_dt)) - 1L
+  if (!identical(as.integer(signal_dt$sample), expected_samples)) {
+    stop(
+      "Signal `sample` values must be contiguous zero-based indices in row order before writing WFDB data",
+      call. = FALSE
+    )
+  }
   header_labels <- as.character(header$label)
   header_labels[is.na(header_labels)] <- ""
   if (all(header_labels == "")) {
@@ -296,6 +343,11 @@ write_wfdb <- function(
   # for every field it expects.
   storage_format <- as.integer(header$storage_format)
   storage_format[is.na(storage_format)] <- 16L
+  if (length(unique(storage_format)) != 1L) {
+    stop(
+      "All signals in a WFDB signal group must use the same storage format"
+    )
+  }
   adc_gain <- as.numeric(header$ADC_gain)
   adc_baseline <- as.integer(header$ADC_baseline)
   adc_units <- as.character(header$ADC_units)
@@ -323,8 +375,12 @@ write_wfdb <- function(
     combined_info <- lapply(combined_info, as.character)
   }
 
-  data_path <- fs::path(record_dir, unique_files[[1]])
-  header_path <- fs::path(record_dir, record_name, ext = "hea")
+  data_path <- if (is_absolute_path(unique_files[[1]])) {
+    unique_files[[1]]
+  } else {
+    file.path(record_dir, unique_files[[1]])
+  }
+  header_path <- file.path(record_dir, paste0(record_name, ".hea"))
 
   # The heavy lifting happens inside the native writer, which handles the
   # byte-level encoding for both the signal and header files.
@@ -358,7 +414,7 @@ write_wfdb <- function(
 # Reading WFDB format data -----------------------------------------------------
 
 #' @describeIn wfdb_io Reads a multicomponent WFDB-formatted set of files
-#'   directly into an `egm` object. This serves to pull together
+#'   directly into an `EGM` object. This serves to pull together
 #'   [read_signal()], [read_header()], and [read_annotation()] for simplicity.
 #'
 #' @export
@@ -366,13 +422,17 @@ read_wfdb <- function(
   record,
   record_dir = ".",
   annotator = NULL,
-  begin = 0,
-  end = NA_integer_,
-  interval = NA_integer_,
+  begin = NULL,
+  end = NULL,
+  interval = NULL,
   units = c("digital", "physical"),
   channels = character(),
+  channel_zero = c("auto", "global", "signal"),
   ...
 ) {
+  units <- match.arg(units)
+  channel_zero <- match.arg(channel_zero)
+
   # Load the shared header once so it can be passed to both the signal and
   # optional annotation readers without re-parsing the file.
   header <- read_header(record = record, record_dir = record_dir)
@@ -388,19 +448,26 @@ read_wfdb <- function(
     channels = channels
   )
 
-  # If annotatator is present, read annotation in as well
+  # If annotator is present, read annotation(s) in as well
   if (!is.null(annotator)) {
     annotation <- read_annotation(
       record = record,
       record_dir = record_dir,
       annotator = annotator,
-      header = header
+      header = header,
+      begin = begin,
+      end = end,
+      interval = interval,
+      channel_zero = channel_zero
     )
+    # read_annotation returns annotation_table for single, list for multiple
+    # EGM() will convert to list format automatically
   } else {
+    # No annotations - empty annotation_table (will be converted to unnamed list with empty annotation_table)
     annotation <- annotation_table()
   }
 
-  egm(signal = signal, header = header, annotation = annotation)
+  EGM(signal = signal, header = header, annotation = annotation)
 }
 
 
@@ -413,9 +480,9 @@ read_signal <- function(
   record,
   record_dir = ".",
   header = NULL,
-  begin = 0,
-  end = NA_integer_,
-  interval = NA_integer_,
+  begin = NULL,
+  end = NULL,
+  interval = NULL,
   units = c("digital", "physical"),
   channels = character(),
   ...
@@ -432,26 +499,18 @@ read_signal <- function(
   frequency <- record_line$frequency
   total_samples <- record_line$samples
   number_of_channels <- record_line$number_of_channels
+  start_time <- record_line$start_time
 
-  # Translate the requested time window into sample indices using the
-  # header frequency. Missing or negative inputs default to the start of
-  # the record so the native reader always receives a valid range.
-  begin_sample <- as.integer(round(begin * frequency))
-  if (is.na(begin_sample) || begin_sample < 0) {
-    begin_sample <- 0L
-  }
-
-  if (!is.na(interval)) {
-    end_sample <- begin_sample +
-      as.integer(round(interval * frequency))
-  } else if (!is.na(end)) {
-    end_sample <- as.integer(round(end * frequency))
-  } else {
-    end_sample <- total_samples
-  }
-  if (is.na(end_sample) || end_sample <= 0) {
-    end_sample <- total_samples
-  }
+  sample_range <- wfdb_sample_range(
+    begin = begin,
+    end = end,
+    interval = interval,
+    frequency = frequency,
+    total_samples = total_samples,
+    start_time = start_time
+  )
+  begin_sample <- sample_range$begin
+  end_sample <- sample_range$end
 
   # Determine which channels to retrieve by matching the caller's request
   # against the header labels. Matching is forgiving to case differences
@@ -498,12 +557,23 @@ read_signal <- function(
       "Multiple signal files per record are not currently supported"
     )
   }
+  if (length(unique(as.integer(header$storage_format))) != 1L) {
+    stop(
+      "All signals in a WFDB signal group must use the same storage format"
+    )
+  }
 
   # Delegate decoding of the binary signal file to the C++ implementation.
   # Channel indices are converted to zero-based offsets to match the WFDB
   # on-disk layout.
+  data_path <- if (is_absolute_path(file_names[[1]])) {
+    file_names[[1]]
+  } else {
+    file.path(record_dir, file_names[[1]])
+  }
+
   signal_list <- read_signal_native_cpp(
-    data_path = fs::path(record_dir, file_names),
+    data_path = data_path,
     number_of_channels = number_of_channels,
     total_samples = total_samples,
     storage_format = as.integer(header$storage_format),
@@ -513,12 +583,16 @@ read_signal <- function(
     adc_gain = as.numeric(header$ADC_gain),
     adc_baseline = as.integer(header$ADC_baseline),
     physical = identical(units, "physical"),
-    channel_names = channel_names
+    channel_names = channel_names,
+    initial_values = as.integer(header$initial_value)
   )
 
   signal <- data.table::as.data.table(signal_list)
   signal[, sample := as.integer(sample)]
-  signal_table(signal)
+  # The returned table says which units it holds, so that a downstream step can
+  # assert it rather than assume: the two differ by the ADC gain, and nothing in
+  # the values distinguishes them
+  signal_table(signal, units = units)
 }
 
 #' @describeIn wfdb_io Specifically reads the header data from the WFDB header
@@ -527,8 +601,8 @@ read_signal <- function(
 #'
 #' @export
 read_header <- function(record, record_dir = ".", ...) {
-  header_path <- fs::path(record_dir, record, ext = "hea")
-  if (!fs::file_exists(header_path)) {
+  header_path <- file.path(record_dir, paste0(record, ".hea"))
+  if (!file.exists(header_path)) {
     stop(record, " not found in ", record_dir)
   }
 
@@ -537,8 +611,12 @@ read_header <- function(record, record_dir = ".", ...) {
   # `header_table` S3 class returned to R callers.
   header_info <- read_header_native_cpp(header_path)
   start_time <- parse_date_and_time(header_info$record_line)
+  # When the header file lacks a timestamp, preserve NA rather than
+
+  # fabricating one from the current system time.  This ensures round-trip
+  # fidelity: records without timestamps remain without timestamps.
   if (is.na(start_time)) {
-    start_time <- formals(header_table)$start_time
+    start_time <- as.POSIXct(NA)
   }
 
   info_strings <- header_info$info_strings
@@ -557,7 +635,7 @@ read_header <- function(record, record_dir = ".", ...) {
     record_name <- record
   }
 
-  header_table(
+  header <- header_table(
     record_name = record_name,
     number_of_channels = header_info$number_of_channels,
     frequency = header_info$frequency,
@@ -576,4 +654,10 @@ read_header <- function(record, record_dir = ".", ...) {
     label = as.character(header_info$label),
     info_strings = info_strings
   )
+
+  # header_table() normalizes labels for data imported from EP systems, but a
+  # WFDB signal description is arbitrary text.  Restore its original case and
+  # spacing here while retaining unique column names for signal_table().
+  header$label <- make.unique(as.character(header_info$label), sep = "_")
+  header
 }

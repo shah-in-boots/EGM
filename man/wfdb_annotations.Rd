@@ -10,30 +10,39 @@ read_annotation(
   record,
   annotator,
   record_dir = ".",
-  begin = 0,
-  end = NA_real_,
-  header = NULL
+  begin = NULL,
+  end = NULL,
+  header = NULL,
+  interval = NULL,
+  channel_zero = c("auto", "global", "signal")
 )
 
-write_annotation(data, annotator, record, record_dir = ".")
+write_annotation(
+  data,
+  annotator,
+  record,
+  record_dir = ".",
+  channel_zero = NULL
+)
 }
 \arguments{
 \item{record}{String that will be used to name the WFDB record. Cannot
 include extensions, and is not a filepath. alphanumeric characters are
 acceptable, as well as hyphens (-) and underscores (_)}
 
-\item{annotator}{String that is the name of a WFDB-compatible annotation
-type, serving as the extension for the file that is written containing that
-annotation. Please see \code{\link[=read_annotation]{read_annotation()}} and \code{\link[=write_annotation]{write_annotation()}} for
-further details.}
+\item{annotator}{Character vector of WFDB-compatible annotation types.
+When reading, multiple annotators can be specified to read multiple
+annotation files simultaneously (e.g., \code{c("ecgpuwave", "atr")}). When
+writing, must be a single string serving as the file extension. See
+\code{\link[=read_annotation]{read_annotation()}} and \code{\link[=write_annotation]{write_annotation()}} for further details.}
 
 \item{record_dir}{File path of directory that should be used read and write
 files. Defaults to current directory.}
 
-\item{begin, end}{A \code{character} in the format of \emph{HH:MM:SS} that will be used
-to help parse the time of the annotation. These parameters together create
-the time range to extract. The default of \emph{0} is a shortcut for \emph{00:00:00}.
-The \emph{seconds} argument can include a decimal place.}
+\item{begin, end}{Times delimiting a half-open range. Time-only character
+values such as \code{"00:00:01.5"} are elapsed from the record start; dated
+strings and \code{POSIXt} values are absolute timestamps. A date is required for
+studies longer than one day. See \code{\link[=validate_time_parameters]{validate_time_parameters()}} for formats.}
 
 \item{header}{A header file is an optional named list of parameters that
 will be used to organize and describe the signal input from the \strong{data}
@@ -47,15 +56,38 @@ calculated):
 \item start_time = date/time object
 }}
 
+\item{interval}{A duration after \code{begin} that takes precedence over \code{end}.
+Numeric values are seconds; character shortcuts such as \code{"30s"},
+\code{"100 ms"}, and \code{"2 min"} are supported.}
+
+\item{channel_zero}{How the annotation file counts its signals. In memory a
+\code{channel} always counts them from \code{1}, as \code{header$number} does, with \code{0}
+the global channel for a fiducial belonging to no lead; this argument says
+how the file does. On reading, \code{"auto"} (default) takes a column as
+counting from \code{1} - which an all-zero column and a \verb{1 .. nsig} column both
+do - and refuses the one column that could count either way, running
+\verb{0 .. nsig-1} exactly, with a message naming the two declarations.
+\code{"global"} reads every column as counting from \code{1}; \code{"signal"} reads it as
+counting from \code{0}, as the WFDB tools do, and adds one to each channel so
+the table counts from \code{1} like every other. The table remembers which,
+readable with \code{\link[=channel_zero]{channel_zero()}}, and \code{\link[=write_annotation]{write_annotation()}} uses that by
+default (\code{NULL}) to number the file the way it came in; give \code{"global"} or
+\code{"signal"} there to choose. A table holding a global annotation cannot be
+written under \code{"signal"}, since the value it would take is the first
+signal's, and that is an error. See \link{channels}.}
+
 \item{data}{An \code{annotation_table} containing the 6 invariant columns required
 by the \code{\link[=annotation_table]{annotation_table()}} function}
 }
 \value{
-This function will either read in an annotation using the \code{\link[=read_annotation]{read_annotation()}} function in the format of an \code{annotation_table} object, or write to file/disk an \code{annotation_table} to a WFDB-compatible annotation file using the \code{\link[=write_annotation]{write_annotation()}} function.
+\code{\link[=read_annotation]{read_annotation()}} returns either a single \code{annotation_table} object
+(when one annotator is specified) or a named list of \code{annotation_table}
+objects (when multiple annotators are specified). \code{\link[=write_annotation]{write_annotation()}}
+writes an \code{annotation_table} to a WFDB-compatible annotation file.
 
 \strong{IMPORTANT}: as annotation files are created by annotators that were
-developed independently, there is a higher chance of an erroroneous file
-being created on disk. As such, this function will note an error an return an
+developed independently, there is a higher chance of an erroneous file
+being created on disk. As such, this function will note an error and return an
 empty \code{annotation_table} at times.
 }
 \description{
@@ -89,7 +121,7 @@ page.
 
 The \strong{type} column can be \emph{p}, \emph{t}, or \emph{N} for the peak of the P wave, T
 wave, and QRS (R peak) directly. The output notation also includes waveform
-onset XXX and waveform offset XXX. The \strong{number} column gives further
+onset \code{(} and waveform offset \verb{)}. The \strong{number} column gives further
 information about each of these \strong{type} labels.
 
 The \strong{number} column gives modifier information. If the \strong{type} classifier

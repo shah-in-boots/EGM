@@ -82,7 +82,7 @@
 #' @param n Number of signal values to return (this will be the same for each
 #'   channel of data). Defaults to all values.
 #'
-#' @return An `egm` class object that is a list of EP signals the format of a
+#' @return An `EGM` class object that is a list of EP signals the format of a
 #'   `data.table`, with an attached __header__ attribute that contains
 #'   additional recording data.
 #'
@@ -111,13 +111,13 @@ read_bard <- function(file, n = Inf) {
   # Assign channel names from header
   names(sig) <- c('sample', as.character(hea$label))
 
-  egm(signal = sig, header = hea)
+  EGM(signal = sig, header = hea)
 }
 
 #' @rdname bard
 #' @export
 read_bard_header <- function(file) {
-  record_name <- fs::path_ext_remove(fs::path_file(file))
+  record_name <- tools::file_path_sans_ext(basename(file))
   file_name <- paste0(record_name, '.dat')
 
   hea <-

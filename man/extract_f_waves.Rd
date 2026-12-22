@@ -2,56 +2,311 @@
 % Please edit documentation in R/fwave.R
 \name{extract_f_waves}
 \alias{extract_f_waves}
-\title{Extract F wave features from ECG}
+\title{Extract fibrillatory wave features from a surface ECG}
 \usage{
 extract_f_waves(
   object,
   lead = NULL,
-  qrs_method = "adaptive_svd",
-  f_characteristics = "amplitude",
-  verbose = TRUE,
-  .force_all = FALSE,
-  ...
+  qrs_loc = NULL,
+  channel = NULL,
+  cancel_method = c("spatiotemporal", "average_beat"),
+  f_characteristics = c("amplitude", "dominant_frequency", "organization",
+    "sample_entropy"),
+  amplitude_window = c("tq", "all"),
+  normalize = c("none", "qrs"),
+  band = c(4, 10),
+  entropy_rate = 256,
+  entropy_input = c("broadband", "main_atrial_wave"),
+  entropy_bandwidth = 3,
+  entropy_tolerance = 0.2,
+  spectrum = c("V1", "pooled", "lead"),
+  rhythm = NULL,
+  tol = 0.15,
+  min_beats = 3L,
+  aberrancy_threshold = 0.9,
+  keep_signal = FALSE,
+  verbose = TRUE
 )
 }
 \arguments{
-\item{object}{An object of class \code{egm} or of subclass \code{ecg}}
+\item{object}{An object of class \code{EGM} or of subclass \link{ECG}. An \code{EGM} from an
+electrophysiology study is reduced to its surface leads first (see
+\code{\link[=as_ECG]{as_ECG()}}); a record with no surface leads is an error.}
 
-\item{lead}{Optional. A character string specifying the lead to analyze. If
-NULL (default), all available surface leads will be processed.}
+\item{lead}{Optional character vector of leads to report features for.
+Defaults to every available surface lead. Cancellation always uses all of
+them regardless, since the spatiotemporal fit draws on all of them.}
 
-\item{qrs_method}{Method for ventricular signal removal. Default is
-"adaptive_svd" for adaptive singular value decomposition.}
+\item{qrs_loc}{Optional integer vector of QRS sample positions, at the
+record's own sampling frequency. If \code{NULL} (default), positions are taken
+from the object's annotation table when one is attached, and otherwise
+detected from a multi-lead composite.}
 
-\item{f_characteristics}{Vector of characteristics to analyze from ECG
-signal. Options: "amplitude", "approximate_entropy", "dominant_frequency".
-Please see \code{\link[=calculate_approximate_entropy]{calculate_approximate_entropy()}} and
-\code{\link[=calculate_dominant_frequency]{calculate_dominant_frequency()}} for more details.}
+\item{channel}{The lead whose beat annotations give the QRS positions, given
+as a channel number or name. Required when the annotations span more than
+one channel. Supplying \code{qrs_loc} does not make it unnecessary, since the TQ
+segments are still read from annotations.}
 
-\item{verbose}{Logical. If TRUE, print information about which leads will be
-analyzed. Default is TRUE.}
+\item{cancel_method}{Ventricular cancellation method, either
+\code{"spatiotemporal"} (default) or \code{"average_beat"}.}
 
-\item{.force_all}{Logical. If FALSE (default), only process surface ECG leads.
-If TRUE, process all available leads. This parameter is ignored if the object
-is of class 'ecg', in which case all leads are processed.}
+\item{f_characteristics}{Character vector of features to compute. Any of
+\code{"amplitude"}, \code{"dominant_frequency"}, \code{"organization"}, \code{"sample_entropy"},
+\code{"approximate_entropy"}.}
 
-\item{...}{Additional arguments passed to methods}
+\item{amplitude_window}{Where amplitude is measured. \code{"tq"} (default)
+restricts measurement to the TQ segments, where the ventricles are
+electrically silent. \code{"all"} uses the whole record, which confounds
+fibrillatory amplitude with cancellation error.}
+
+\item{normalize}{Amplitude normalisation. \code{"none"} (default) leaves
+\code{f_amplitude} as \code{f_amplitude_rms}, in raw signal units; \code{"qrs"} points it
+at \code{f_ratio}, the RMS amplitude over the QRS excursion in the same lead.
+Dividing by the QRS cancels the thoracic transfer function to first order
+and so makes amplitudes comparable between patients of different habitus.
+Every amplitude column is returned either way; this only sets which one
+\code{f_amplitude} refers to.
+
+RMS rather than peak-to-peak, because peak-to-peak is a maximum over its
+segment and TQ segment length is set by the RR interval, so
+\code{f_amplitude_p2p} carries a heart-rate confound. Peak-to-peak is
+nonetheless the measure the coarse-versus-fine literature uses (Li et al.
+1995).}
+
+\item{band}{Numeric length-2 vector giving the frequency band searched for the
+dominant fibrillatory frequency, in Hz. Default \code{c(4, 10)}. Widen it when
+flutter is expected, which runs slower.}
+
+\item{entropy_rate}{Sampling rate in Hz to which the atrial signal is
+decimated before entropy is computed, or \code{NULL} for the record's own rate.
+Default 256, the rate Alcaraz et al. (2010) tuned for this task; below it
+classification degrades. Entropy is O(n^2), so this argument decides how
+long a batch takes.}
+
+\item{entropy_input}{What the entropy is computed on. \code{"broadband"}
+(default) uses the cancelled signal in its 0.5-30 Hz passband.
+\code{"main_atrial_wave"} first narrows it to \code{entropy_bandwidth} Hz around the
+dominant frequency, which is what Alcaraz and Rieta tuned their parameters
+on. The two are not on one scale. Broadband is the default because the
+narrow band inherits whatever is wrong with the dominant frequency.}
+
+\item{entropy_bandwidth}{Width in Hz of the band kept around the dominant
+frequency for \code{entropy_input = "main_atrial_wave"}. Default 3, the value
+Alcaraz and Rieta (2009) selected; it must stay under 6 Hz so the first
+harmonic is excluded.}
+
+\item{entropy_tolerance}{The sample entropy tolerance \code{r}, as a multiple of
+the standard deviation of the signal the entropy is taken of. Default 0.2.
+Pass 0.25 with \code{entropy_input = "main_atrial_wave"} for Alcaraz and Rieta's
+exact parameter set.}
+
+\item{spectrum}{Where the dominant frequency is read from. \code{"V1"} (default)
+takes it from the cancelled lead V1 and shares it with every lead, V1 being
+the lead the surface-ECG literature analyses; a record without V1 is an
+error when something needs the frequency. \code{"pooled"} averages a spectrum
+across the analysed leads, each normalised to unit power first. \code{"lead"}
+estimates it separately in each lead, so \code{dominant_rate} differs from row
+to row. \code{organization_index} and the main atrial wave are always computed
+at the frequency \code{dominant_rate} reports.}
+
+\item{rhythm}{Optional character string naming the rhythm, e.g. \code{"af"},
+\code{"flutter"}, \code{"sinus"}. Recorded on the result; it does not change what is
+computed.}
+
+\item{tol}{Numeric tolerance for the harmonic test. A peak is flagged
+\code{on_harmonic} when \code{harmonic_overlap} falls within \code{tol} of an integer.
+Default 0.15. This is a sensitive screen and not a specific test; see
+\link{f_wave_diagnostics}.}
+
+\item{min_beats, aberrancy_threshold}{Passed to
+\code{\link[=cancel_ventricular_signal]{cancel_ventricular_signal()}}.}
+
+\item{keep_signal}{Logical. If \code{TRUE}, the cancelled atrial signals are
+returned alongside the features. Default \code{FALSE}, since retaining them
+across a large batch is expensive.}
+
+\item{verbose}{Logical. If \code{TRUE} (default), report which leads are analysed.
+This controls the progress message only; the flutter warning is raised
+either way.}
 }
 \value{
-A list containing F wave features for each processed lead
+A \code{list} with:
+\itemize{
+\item \code{features} - a \code{data.table} with one row per lead, holding
+\code{f_amplitude_p2p}, \code{f_amplitude_rms}, \code{qrs_amplitude}, \code{f_ratio},
+\code{dominant_rate}, \code{organization_index}, \code{sample_entropy}, and the per-lead
+diagnostics \code{harmonic_overlap}, \code{on_harmonic}, \code{cancellation_residual},
+and \code{tq_fraction}.
+\item \code{record} - a one-row \code{data.table} of record-level values, including
+\code{n_beats_cancelled}, \code{n_beats_skipped}, \code{n_beats_aberrant}, \code{heart_rate},
+\code{rr_cv}, \code{af_like}, and \code{rr_regular}.
+\item \code{signal} - the cancelled atrial signals, when \code{keep_signal = TRUE}.
+}
 }
 \description{
-This function analyzes F waves in an ECG signal, extracting various
-characteristics.
+\code{extract_f_waves()} isolates atrial activity from a surface ECG
+by cancelling the ventricular (QRST) contribution, then summarises the
+residual fibrillatory signal in each lead.
+}
+\section{Cancellation}{
+\code{cancel_method = "spatiotemporal"} implements the spatial half of Stridh and
+Sornmo (2001). A single set of QRS positions is shared by every lead, and a
+template beat is formed per lead as the median across beats. Each beat is
+then fitted by least squares to the templates of its own lead and its
+adjacent leads plus an intercept, and the fit is subtracted. Adjacency runs
+along the frontal leads in Cabrera order and along V1 to V6, so a lead is
+fitted against at most three templates.
+
+Fitting against every lead instead gives the model enough freedom to follow
+the atrial signal lying in the beat window and subtract it with the QRST;
+adjacent leads are enough to follow the beat-to-beat rotation of the
+electrical axis, which is what a single template cannot do.
+
+The per-beat time shift and scaling of the published method are not
+implemented, nor is its subtraction of the f wave before the templates are
+averaged; the median across beats stands in for the latter.
+\code{cancel_method = "average_beat"} is the single-lead Slocum predecessor, kept
+as a comparison baseline.
+}
+
+\section{Flutter with fixed conduction}{
+A template built by stacking beats keeps whatever repeats at a fixed phase to
+the QRS. That is the ventricular complex, and in a rhythm whose AV conduction
+ratio is fixed - typical atrial flutter - it is also the atrial wave. The
+method cannot tell them apart, so the flutter wave joins the template and is
+subtracted with the QRST.
+
+On a synthetic record carrying a 5 Hz flutter wave, the share surviving
+cancellation and the organisation index V1 then reports:\tabular{lll}{
+   Ventricular response \tab Surviving \tab Organisation index \cr
+   2:1, fixed \tab 8\% \tab 0.18 \cr
+   3:1, fixed \tab 23\% \tab 0.23 \cr
+   4:1, fixed \tab 24\% \tab 0.21 \cr
+   fixed, non-integer ratio \tab 88\% \tab 0.96 \cr
+   irregular (AF-like) \tab 76\% \tab 0.80 \cr
+}
+
+
+So a flutter record conducting at a fixed ratio returns an organisation index
+in the range fibrillation occupies, and a dominant rate describing whatever
+survived. Nothing in the fit reports it - the template models the beat better
+for having absorbed the atrial wave, so \code{cancellation_residual} is small.
+What reports it is \code{record$rr_regular}, \code{TRUE} when RR CV is below 0.05, and
+a warning is raised. Labelling a record \code{rhythm = "flutter"} does not silence
+it, since that is the case it exists for. \code{"average_beat"} shares the
+assumption, so no cancel method here avoids this; where flutter is the
+question, read the atrial wave from a segment between QRS complexes instead.
+}
+
+\section{Interpretation}{
+The output is meaningful only in atrial fibrillation or flutter. In sinus
+rhythm there is no fibrillatory wave to find, so the estimator returns
+whatever is largest in the band; \code{record$af_like} says whether the RR series
+looked fibrillatory.
+
+Every spectral feature is returned alongside \code{on_harmonic}, which flags a
+dominant frequency sitting on a heart-rate harmonic. Ten seconds is a short
+record for this measurement. See \link{f_wave_diagnostics}.
+}
+
+\section{Guiding channel}{
+
+
+A delineating annotator may be run over a record once, or once per lead. Run
+per lead it writes twelve independent copies of every fiducial, separated
+only by the \code{channel} column, and such a table does not describe beats until
+it is resolved to a single lead: pooled, it reports twelve times as many
+beats as the record contains, and taking the first match at each point
+silently follows whichever lead happens to sort first.
+
+So every function that reads fiducials - \code{\link[=get_windows]{get_windows()}},
+\code{\link[=learn_template]{learn_template()}}, \code{\link[=median_window]{median_window()}} and the other window transforms,
+\code{\link[=extract_f_waves]{extract_f_waves()}}, \code{\link[=vcg]{vcg()}} - takes a \code{channel}, and resolves
+it the same way:
+\itemize{
+\item annotations spanning more than one channel with no \code{channel} given are an
+error, not a guess;
+\item a \code{channel} that the annotations do not carry is an error, which is what
+catches a numbering convention that does not match;
+\item the global channel \code{0} is not a lead, so it never counts toward the span
+and is always kept alongside the chosen lead.
+}
+
+The channel may be a number or a channel name (\code{"II"}), resolved against the
+record's own header. A number is matched literally against the \code{channel}
+column, and the numbering there belongs to the annotator that wrote the
+file. Read it off the record rather than assuming:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{table(get_annotation(x)$channel)
+}\if{html}{\out{</div>}}
+
+Only the boundaries are restricted to one lead. Windows still carry the
+signal for every channel, which is what makes a windowed beat usable as a
+vectorcardiogram.
+}
+
+\examples{
+\dontrun{
+af <- read_wfdb("muse-af", system.file("extdata", package = "EGM"))
+res <- extract_f_waves(af)
+
+# Never read the rate without the diagnostics beside it
+res$features[, .(lead, dominant_rate, on_harmonic, cancellation_residual)]
+}
+
 }
 \references{
-Park, Junbeom, Chungkeun Lee, Eran Leshem, Ira Blau, Sungsoo Kim, Jung Myung
-Lee, Jung-A Hwang, Byung-il Choi, Moon-Hyoung Lee, and Hye Jin Hwang. "Early
-Differentiation of Long-Standing Persistent Atrial Fibrillation Using the
-Characteristics of Fibrillatory Waves in Surface ECG Multi-Leads." Scientific
-Reports 9 (February 26, 2019): 2746.
-https://doi.org/10.1038/s41598-019-38928-6.
+Stridh M, Sornmo L. Spatiotemporal QRST cancellation techniques for analysis
+of atrial fibrillation. \emph{IEEE Transactions on Biomedical Engineering}.
+2001;48(1):105-111. \doi{10.1109/10.900266}
 
-Hyvarinen, A., and Oja, E. (2000). Independent component analysis: algorithms
-and applications. \emph{Neural Networks}, 13(4-5), 411-430.
+Slocum J, Sahakian A, Swiryn S. Diagnosis of atrial fibrillation from surface
+electrocardiograms based on computer-detected atrial activity. \emph{Journal of
+Electrocardiology}. 1992;25(1):1-8. \doi{10.1016/0022-0736(92)90123-h}
+
+Bollmann A, Husser D, Mainardi L, et al. Analysis of surface
+electrocardiograms in atrial fibrillation: techniques, research, and clinical
+applications. \emph{Europace}. 2006;8(11):911-926. \doi{10.1093/europace/eul113}
+
+Ng J, Goldberger JJ. Understanding and interpreting dominant frequency
+analysis of AF electrograms. \emph{Journal of Cardiovascular Electrophysiology}.
+2007;18(6):680-685. \doi{10.1111/j.1540-8167.2007.00832.x}
+
+Lankveld TAR, Zeemering S, Crijns HJGM, Schotten U. The ECG as a tool to
+determine atrial fibrillation complexity. \emph{Heart}. 2014;100(14):1077-1084.
+\doi{10.1136/heartjnl-2013-305149}
+
+Alcaraz R, Abasolo D, Hornero R, Rieta JJ. Optimized assessment of atrial
+fibrillation organization through suitable parameters of sample entropy.
+\emph{Annual International Conference of the IEEE Engineering in Medicine and
+Biology Society}. 2010;2010:118-121. \doi{10.1109/IEMBS.2010.5627169}
+
+Alcaraz R, Abasolo D, Hornero R, Rieta JJ. Optimal parameters study for
+sample entropy-based atrial fibrillation organization analysis. \emph{Computer
+Methods and Programs in Biomedicine}. 2010;99(1):124-132.
+\doi{10.1016/j.cmpb.2010.02.009}
+
+Alcaraz R, Rieta JJ. Sample entropy of the main atrial wave predicts
+spontaneous termination of paroxysmal atrial fibrillation. \emph{Medical
+Engineering & Physics}. 2009;31(8):917-922.
+\doi{10.1016/j.medengphy.2009.05.002}
+
+Escribano P, Rodenas J, Garcia M, et al. Combination of frequency- and
+time-domain characteristics of the fibrillatory waves for enhanced
+prediction of persistent atrial fibrillation recurrence after catheter
+ablation. \emph{Heliyon}. 2024;10(3):e25295. \doi{10.1016/j.heliyon.2024.e25295}
+
+An K, Li H, Yu C, Zheng Z. Surface electrocardiogram f wave analysis in
+patients with atrial fibrillation undergoing thoracoscopic epicardial
+ablation. \emph{Interdisciplinary CardioVascular and Thoracic Surgery}.
+2024;38(5):ivae057. \doi{10.1093/icvts/ivae057}
+
+Li YH, Hwang JJ, Tseng YZ, Kuan P, Lien WP. Clinical significance of
+fibrillatory wave amplitude. A clue to left atrial appendage function in
+nonrheumatic atrial fibrillation. \emph{Chest}. 1995;108(2):359-363.
+\doi{10.1378/chest.108.2.359}
+}
+\seealso{
+\code{\link[=cancel_ventricular_signal]{cancel_ventricular_signal()}}, \code{\link[=calculate_dominant_frequency]{calculate_dominant_frequency()}},
+\code{\link[=calculate_sample_entropy]{calculate_sample_entropy()}}, \code{\link[=calculate_organization_index]{calculate_organization_index()}}
 }

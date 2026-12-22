@@ -1,10 +1,13 @@
 bibentry(
   bibtype = "Manual",
-  title   = "EGM: Intracardiac Electrograms",
-  author  = "Anish S. Shah, Darren Seaney",
-  year    = 2025,
+  title   = paste0("EGM: ", meta$Title),
+  author  = c(
+    person(given = "Anish S.", family = "Shah"),
+    person(given = "Darren", family = "Seaney")
+  ),
+  year    = 2026,
   doi     = "10.32614/CRAN.package.EGM",
   url     = "https://shah-in-boots.github.io/EGM/",
   key     = "EGM-package",
-  note    = "R package version 0.1.1"
+  note    = paste("R package version", meta$Version)
 )
